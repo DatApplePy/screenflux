@@ -2,10 +2,10 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock
 
-from screenswitch.backends.demo import DemoBackend
-from screenswitch.errors import DisplayError
-from screenswitch.services.display_service import DisplayService
-from screenswitch.services.profile_service import can_apply, capture, create_current_profile
+from screenflux.backends.demo import DemoBackend
+from screenflux.errors import DisplayError
+from screenflux.services.display_service import DisplayService
+from screenflux.services.profile_service import can_apply, capture, create_current_profile
 
 
 class TestDisplayService(unittest.TestCase):

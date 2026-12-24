@@ -2,43 +2,61 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "ScreenSwitch: Detect displays",
+      "name": "ScreenFlux: Detect displays",
       "type": "debugpy",
       "request": "launch",
-      "module": "screenswitch",
+      "module": "screenflux",
       "python": "/usr/bin/python3",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
-      "args": ["--list"]
+      "args": [
+        "--list"
+      ]
     },
     {
-      "name": "ScreenSwitch: GUI",
+      "name": "ScreenFlux: GUI",
       "type": "debugpy",
       "request": "launch",
-      "module": "screenswitch",
+      "module": "screenflux",
       "python": "/usr/bin/python3",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal"
     },
     {
-      "name": "ScreenSwitch: Demo",
+      "name": "ScreenFlux: Demo",
       "type": "debugpy",
       "request": "launch",
-      "module": "screenswitch",
+      "module": "screenflux",
       "python": "/usr/bin/python3",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
-      "args": ["--demo"]
+      "args": [
+        "--demo"
+      ]
     },
     {
-      "name": "ScreenSwitch: Diagnostics",
+      "name": "ScreenFlux: Diagnostics",
       "type": "debugpy",
       "request": "launch",
-      "module": "screenswitch",
+      "module": "screenflux",
       "python": "/usr/bin/python3",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
-      "args": ["--diagnose"]
+      "args": [
+        "--diagnose"
+      ]
+    },
+    {
+      "name": "ScreenFlux: Shortcut probe",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "screenflux",
+      "python": "/usr/bin/python3",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "args": [
+        "--shortcut-probe"
+      ]
     }
   ]
 }

@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from screenswitch.backends.demo import DemoBackend
-from screenswitch.repositories.profile_repository import ProfileRepository
-from screenswitch.services.profile_service import capture, create_current_profile
+from screenflux.backends.demo import DemoBackend
+from screenflux.repositories.profile_repository import ProfileRepository
+from screenflux.services.profile_service import capture, create_current_profile
 
 
 class TestRepository(unittest.TestCase):
@@ -51,3 +51,39 @@ class TestRepository(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ProfileRepository(path).save([])
             self.assertEqual(path.read_text(), '{broken')
+
+    def test_renamed_config_reads_old_and_writes_new(self):
+        profile = capture('Desk', DemoBackend().outputs())
+        with tempfile.TemporaryDirectory() as d:
+            old = Path(d) / 'screenswitch' / 'profiles.json'
+            new = Path(d) / 'screenflux' / 'profiles.json'
+            ProfileRepository(old).save([profile])
+            old_bytes = old.read_bytes()
+            repo = ProfileRepository(new, legacy_path=old)
+            self.assertEqual(repo.load(), [profile])
+            self.assertFalse(new.exists())
+            repo.save([])
+            self.assertEqual(repo.load(), [])
+            self.assertEqual(old.read_bytes(), old_bytes)
+            self.assertTrue(new.exists())
+
+    def test_renamed_config_protects_corrupt_old_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = Path(d) / 'old.json'
+            new = Path(d) / 'new.json'
+            old.write_text('{broken')
+            repo = ProfileRepository(new, legacy_path=old)
+            with self.assertRaises(ValueError):
+                repo.save([])
+            self.assertFalse(new.exists())
+            self.assertEqual(old.read_text(), '{broken')
+
+    def test_renamed_config_does_not_fall_back_over_corrupt_new_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = Path(d) / 'old.json'
+            new = Path(d) / 'new.json'
+            ProfileRepository(old).save([])
+            new.write_text('{broken')
+            repo = ProfileRepository(new, legacy_path=old)
+            with self.assertRaises(ValueError):
+                repo.load()

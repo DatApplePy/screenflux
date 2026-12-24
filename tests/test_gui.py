@@ -5,13 +5,13 @@ from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PyQt6.QtWidgets import QApplication, QDialog
 from PyQt6.QtCore import QTimer
-from screenswitch.backends.demo import DemoBackend
-from screenswitch.gui.window import Window
-from screenswitch.gui.confirm import Confirm
-from screenswitch.repositories.profile_repository import ProfileRepository
-from screenswitch.models import DisplayMode
-from screenswitch.services.display_service import DisplayService
-from screenswitch.services.profile_service import capture
+from screenflux.backends.demo import DemoBackend
+from screenflux.gui.window import Window
+from screenflux.gui.confirm import Confirm
+from screenflux.repositories.profile_repository import ProfileRepository
+from screenflux.models import DisplayMode
+from screenflux.services.display_service import DisplayService
+from screenflux.services.profile_service import capture
 
 class TestGUI(unittest.TestCase):
     @classmethod

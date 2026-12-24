@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..errors import DisplayError
 from ..models import DisplayMode, Output, OutputSettings, Profile
+from ..models.comparison import HDR_ONLY, PERCENT, same_value, relevant_property
 
 ROTATIONS = {1: 'none', 2: 'left', 4: 'inverted', 8: 'right', 16: 'flipped', 32: 'flipped90', 64: 'flipped180', 128: 'flipped270'}
 COMMANDS = {
@@ -20,9 +21,6 @@ COMMANDS = {
     'hdr_color_profile_source': 'hdrColorProfileSource', 'max_brightness_override': 'maxBrightnessOverride',
     'max_average_brightness_override': 'maxAverageBrightnessOverride', 'min_brightness_override': 'minBrightnessOverride',
 }
-HDR_ONLY = {'sdr_gamut', 'hdr_icc_profile', 'hdr_color_profile_source', 'max_brightness_override',
-            'max_average_brightness_override', 'min_brightness_override'}
-PERCENT = {'brightness', 'dimming', 'sharpness', 'sdr_gamut'}
 BOOL = {'hdr', 'wcg', 'auto_brightness', 'ddc_ci_allowed'}
 CHOICES = {
     'vrr_policy': {'never', 'always', 'automatic'}, 'rgb_range': {'automatic', 'full', 'limited'},
@@ -86,14 +84,6 @@ def _encode(name: str, value, output: Output):
     if name not in bounds or type(value) is not int or not bounds[name][0] <= value <= bounds[name][1]:
         invalid()
     return value
-
-
-def same_value(name: str, wanted, actual) -> bool:
-    if name in PERCENT and actual is not None:
-        return abs(wanted - actual) <= .0051
-    if name == 'min_brightness_override' and actual is not None:
-        return abs(wanted - actual) <= .00005
-    return wanted == actual
 
 
 def build_command(profile: Profile, current: list[Output]) -> list[str]:
@@ -201,7 +191,7 @@ def verify_profile(profile: Profile, actual: list[Output], expected_modes: dict[
             errors.append(f'{o.name}: mirror')
         for f in fields(OutputSettings):
             value = getattr(s.properties, f.name)
-            if value is not None and not (f.name == 'brightness' and s.properties.auto_brightness is True) and not (f.name in HDR_ONLY and s.properties.hdr is not True) and not same_value(f.name, value, getattr(o.settings, f.name)):
+            if relevant_property(f.name, s.properties) and not same_value(f.name, value, getattr(o.settings, f.name)):
                 errors.append(f'{o.name}: {f.name}')
     if errors:
         raise DisplayError('KScreen did not restore: ' + ', '.join(errors))

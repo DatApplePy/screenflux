@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
@@ -14,11 +12,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..core.profile_manager import ProfileManager
 from ..errors import DisplayError
 from ..models import Output, Profile, ProfileType
 from ..repositories.profile_repository import ProfileRepository
 from ..services.display_service import DisplayChange, DisplayService
-from ..services.profile_service import can_apply, create_current_profile
+from ..services.profile_service import can_apply
 from .confirm import Confirm
 from .display_configurator import DisplayConfiguratorLauncher
 from .preview import Preview
@@ -29,10 +28,8 @@ class Window(QDialog):
 
     def __init__(self, service: DisplayService, repository: ProfileRepository, launcher=None, *, demo: bool = False):
         super().__init__()
-        self.service = service
-        self.repository = repository
+        self.manager = ProfileManager(service, repository)
         self.outputs: list[Output] = []
-        self.profiles: list[Profile] = []
         self.current: Profile | None = None
         self.storage_available = True
         self.configurator_busy = False
@@ -40,7 +37,7 @@ class Window(QDialog):
         if self.launcher is not None:
             self.launcher.completed.connect(self._configurator_finished)
 
-        self.setWindowTitle("ScreenSwitch")
+        self.setWindowTitle("ScreenFlux")
         self.resize(760, 470)
         config_error = self._load_preferences()
         self._build_ui()
@@ -52,7 +49,7 @@ class Window(QDialog):
 
     def _load_preferences(self) -> str:
         try:
-            self.profiles = self.repository.load()
+            self.manager.load()
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self.storage_available = False
             return f"Could not read profiles: {exc}"
@@ -140,20 +137,21 @@ class Window(QDialog):
             shortcut.activated.connect(lambda n=n: self.select_number(n))
             self.shortcuts.append(shortcut)
 
-    def persist(self, profiles: list[Profile]) -> bool:
-        try:
-            self.repository.save(profiles)
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not save profiles", str(exc))
-            return False
-        return True
+    @property
+    def profiles(self) -> list[Profile]:
+        return self.manager.profiles
+
+    @profiles.setter
+    def profiles(self, value: list[Profile]) -> None:
+        self.manager.profiles = value
 
     def refresh(self) -> bool:
         if self.configurator_busy:
             return False
         try:
-            self.outputs = self.service.connected_outputs()
-            self.current = create_current_profile(self.outputs)
+            state = self.manager.refresh()
+            self.outputs = state.outputs
+            self.current = state.current
         except DisplayError as exc:
             self.outputs = []
             self.current = None
@@ -214,7 +212,6 @@ class Window(QDialog):
         if self.configurator_busy or not self.storage_available or not self.refresh():
             return
         snapshot = self.current
-        snapshot = replace(snapshot, name="", kind=ProfileType.CUSTOM)
         self._save_snapshot(snapshot)
 
     def _save_snapshot(self, snapshot: Profile) -> None:
@@ -226,22 +223,16 @@ class Window(QDialog):
             if name.casefold() == "current":
                 QMessageBox.warning(self, "Reserved name", "Current is reserved.")
                 return
-            profiles = list(self.profiles)
-            if any(p.name == name for p in profiles):
-                if (
-                    QMessageBox.question(self, "Replace profile?", f"Replace {name}?")
-                    != QMessageBox.StandardButton.Yes
-                ):
-                    return
-                profiles = [p for p in profiles if p.name != name]
-            snapshot.name = name
-            profiles.append(snapshot)
-            if not self.persist(profiles):
+            overwrite = any(p.name == name for p in self.profiles)
+            if overwrite and (
+                QMessageBox.question(self, "Replace profile?", f"Replace {name}?")
+                != QMessageBox.StandardButton.Yes
+            ):
                 return
-            self.profiles = profiles
+            self.manager.save_snapshot(snapshot, name, overwrite=overwrite)
             self.rebuild()
             self.list.setCurrentRow(self.list.count() - 1)
-        except DisplayError as exc:
+        except (DisplayError, OSError, ValueError, TypeError, KeyError) as exc:
             QMessageBox.warning(self, "Unable to save", str(exc))
 
     def delete_current(self) -> None:
@@ -255,23 +246,24 @@ class Window(QDialog):
                 QMessageBox.question(self, "Delete profile?", question)
                 == QMessageBox.StandardButton.Yes
             ):
-                profiles = list(self.profiles)
-                profiles.pop(i)
-                if self.persist(profiles):
-                    self.profiles = profiles
-                    self.rebuild()
+                try:
+                    self.manager.delete(selected)
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    QMessageBox.warning(self, "Could not delete profile", str(exc))
+                    return
+                self.rebuild()
 
     def apply(self) -> None:
         profile = self.selected()
         if self.configurator_busy or not can_apply(profile, self.outputs):
             return
         try:
-            change = self.service.prepare(profile)
+            change = self.manager.prepare(profile)
         except DisplayError as exc:
             QMessageBox.warning(self, "Cannot capture current configuration", str(exc))
             return
         try:
-            self.service.apply(change)
+            self.manager.apply(change)
         except DisplayError as exc:
             self.restore(change, str(exc))
             self.refresh()
@@ -285,7 +277,7 @@ class Window(QDialog):
 
     def restore(self, change: DisplayChange, reason: str = "") -> None:
         try:
-            self.service.rollback(change)
+            self.manager.rollback(change)
         except DisplayError as exc:
             QMessageBox.critical(
                 self,

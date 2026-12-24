@@ -1,10 +1,10 @@
 import unittest
 from dataclasses import replace
 
-from screenswitch.backends.demo import DemoBackend
-from screenswitch.models import DisplayMode
-from screenswitch.services.preview_geometry import logical_size, preview_displays
-from screenswitch.services.profile_service import capture
+from screenflux.backends.demo import DemoBackend
+from screenflux.models import DisplayMode
+from screenflux.services.preview_geometry import logical_size, preview_displays
+from screenflux.services.profile_service import capture
 
 
 class TestPreviewGeometry(unittest.TestCase):

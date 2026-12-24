@@ -6,13 +6,13 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from screenswitch.backends.demo import DemoBackend
-from screenswitch.backends.kscreen import KScreenBackend
-from screenswitch.backends.kscreen_command import build_command, resolve_mode, verify_profile
-from screenswitch.backends.kscreen_parser import parse_outputs, parse_json, merge_outputs
-from screenswitch.errors import DisplayError
-from screenswitch.models import Profile
-from screenswitch.services.profile_service import capture
+from screenflux.backends.demo import DemoBackend
+from screenflux.backends.kscreen import KScreenBackend
+from screenflux.backends.kscreen_command import build_command, resolve_mode, verify_profile
+from screenflux.backends.kscreen_parser import parse_outputs, parse_json, merge_outputs
+from screenflux.errors import DisplayError
+from screenflux.models import Profile
+from screenflux.services.profile_service import capture
 
 # Compact fixture retaining the duplicate modes and disabled priority seen on the real setup.
 FIXTURE = '''Output: 1 HDMI-A-1 tv-uuid
@@ -198,7 +198,7 @@ class TestBackend(unittest.TestCase):
     def test_stderr_and_json(self):
         results = [subprocess.CompletedProcess([], 0, '', FIXTURE),
                    subprocess.CompletedProcess([], 0, json.dumps({'outputs': json_fixture()}), '')]
-        with patch('screenswitch.backends.kscreen.subprocess.run', side_effect=results):
+        with patch('screenflux.backends.kscreen.subprocess.run', side_effect=results):
             self.assertEqual(len(KScreenBackend().outputs()), 3)
 
     def test_retry_changed_snapshot(self):
@@ -208,7 +208,7 @@ class TestBackend(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, value, '')
         results = [result(FIXTURE), result(json.dumps({'outputs': bad})),
                    result(FIXTURE), result(json.dumps({'outputs': json_fixture()}))]
-        with patch('screenswitch.backends.kscreen.subprocess.run', side_effect=results) as run:
+        with patch('screenflux.backends.kscreen.subprocess.run', side_effect=results) as run:
             self.assertEqual(len(KScreenBackend().outputs()), 3)
             self.assertEqual(run.call_count, 4)
 
@@ -268,7 +268,7 @@ class TestBackend(unittest.TestCase):
             parse_json('abc')
 
     def test_cli_zero_exit_failure(self):
-        with patch('screenswitch.backends.kscreen.subprocess.run',
+        with patch('screenflux.backends.kscreen.subprocess.run',
                    return_value=subprocess.CompletedProcess([], 0, 'applying config failed! test', '')):
             with self.assertRaises(DisplayError):
                 KScreenBackend()._run(['kscreen-doctor', 'output.DP-1.enable'])

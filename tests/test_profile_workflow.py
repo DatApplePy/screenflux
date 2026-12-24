@@ -9,15 +9,15 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt6.QtCore import QObject, QEventLoop, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from screenswitch.backends.demo import DemoBackend
-from screenswitch.backends.kscreen_command import build_command
-from screenswitch.gui.display_configurator import DisplayConfiguratorLauncher
-from screenswitch.gui.window import Window
-from screenswitch.models import ProfileType
-from screenswitch.repositories.profile_repository import ProfileRepository
-from screenswitch.services.display_service import DisplayService
-from screenswitch.services.preview_geometry import preview_displays, preview_positions
-from screenswitch.services.profile_service import capture
+from screenflux.backends.demo import DemoBackend
+from screenflux.backends.kscreen_command import build_command
+from screenflux.gui.display_configurator import DisplayConfiguratorLauncher
+from screenflux.gui.window import Window
+from screenflux.models import ProfileType
+from screenflux.repositories.profile_repository import ProfileRepository
+from screenflux.services.display_service import DisplayService
+from screenflux.services.preview_geometry import preview_displays, preview_positions
+from screenflux.services.profile_service import capture
 
 
 class FakeLauncher(QObject):
@@ -53,7 +53,7 @@ class TestProfileWorkflow(unittest.TestCase):
         w.reject()
         self.assertTrue(w.configurator_busy)
         self.backend.items[1].enabled = False
-        with patch('screenswitch.gui.window.QInputDialog.getText', return_value=('Gaming', True)) as prompt:
+        with patch('screenflux.gui.window.QInputDialog.getText', return_value=('Gaming', True)) as prompt:
             self.launcher.completed.emit(True, '')
         prompt.assert_not_called()
         self.assertTrue(w.isEnabled())
@@ -63,7 +63,7 @@ class TestProfileWorkflow(unittest.TestCase):
 
     def test_configurator_unchanged(self):
         self.window.open_configurator()
-        with patch('screenswitch.gui.window.QInputDialog.getText') as prompt:
+        with patch('screenflux.gui.window.QInputDialog.getText') as prompt:
             self.launcher.completed.emit(True, '')
         prompt.assert_not_called()
         self.assertTrue(self.window.isEnabled())
@@ -71,7 +71,7 @@ class TestProfileWorkflow(unittest.TestCase):
 
     def test_launch_failure(self):
         self.window.open_configurator()
-        with patch('screenswitch.gui.window.QMessageBox.warning') as warning:
+        with patch('screenflux.gui.window.QMessageBox.warning') as warning:
             self.launcher.completed.emit(False, 'Missing executable')
         warning.assert_called_once()
         self.assertTrue(self.window.isEnabled())
@@ -82,10 +82,10 @@ class TestProfileWorkflow(unittest.TestCase):
             w.list.setCurrentRow(n)
             self.assertFalse(w.delete.isEnabled())
             w.delete_current()
-        with patch('screenswitch.gui.window.QInputDialog.getText', return_value=('General', True)):
+        with patch('screenflux.gui.window.QInputDialog.getText', return_value=('General', True)):
             w.save_current()
         self.assertTrue(w.delete.isEnabled())
-        with patch('screenswitch.gui.window.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
+        with patch('screenflux.gui.window.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
             w.delete_current()
         self.assertEqual(w.list.count(), 1)
 

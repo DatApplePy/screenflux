@@ -1,12 +1,12 @@
 [project]
-name = "screenswitch"
-version = "0.3.0"
+name = "screenflux"
+version = "0.3.2"
 description = "Keyboard-friendly KDE Wayland display profiles"
 requires-python = ">=3.10"
 dependencies = ["PyQt6>=6.5"]
 
 [project.scripts]
-screenswitch = "screenswitch.app:main"
+screenflux = "screenflux.app:main"
 
 [build-system]
 requires = ["setuptools>=61"]
