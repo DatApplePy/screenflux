@@ -1,0 +1,1 @@
+"""ScreenSwitch: KDE display profiles."""

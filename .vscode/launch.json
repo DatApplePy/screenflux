@@ -1,0 +1,44 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ScreenSwitch: Detect displays",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "screenswitch",
+      "python": "/usr/bin/python3",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "args": ["--list"]
+    },
+    {
+      "name": "ScreenSwitch: GUI",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "screenswitch",
+      "python": "/usr/bin/python3",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "ScreenSwitch: Demo",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "screenswitch",
+      "python": "/usr/bin/python3",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "args": ["--demo"]
+    },
+    {
+      "name": "ScreenSwitch: Diagnostics",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "screenswitch",
+      "python": "/usr/bin/python3",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "args": ["--diagnose"]
+    }
+  ]
+}

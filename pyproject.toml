@@ -1,0 +1,13 @@
+[project]
+name = "screenswitch"
+version = "0.3.0"
+description = "Keyboard-friendly KDE Wayland display profiles"
+requires-python = ">=3.10"
+dependencies = ["PyQt6>=6.5"]
+
+[project.scripts]
+screenswitch = "screenswitch.app:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
