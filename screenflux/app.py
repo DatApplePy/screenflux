@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
-from pathlib import Path
 
 from .backends import DemoBackend, KScreenBackend
 from .errors import DisplayError
@@ -18,7 +16,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--list', action='store_true', help='List detected outputs without applying changes.')
     parser.add_argument('--diagnose', action='store_true', help='Inspect raw KScreen CLI output without changing displays.')
     parser.add_argument('--shortcut-probe', action='store_true', help='Test keyboard and focus events; no display changes.')
+    parser.add_argument('--quick-switch', action='store_true', help='Open the keyboard-driven Quick Switcher.')
     args = parser.parse_args(argv)
+    if sum((args.list, args.diagnose, args.shortcut_probe, args.quick_switch)) > 1:
+        parser.error('Choose only one launch mode.')
+
+    if args.quick_switch:
+        from .integrations.quick_launcher import run_quick_switch
+        return run_quick_switch(demo=args.demo)
 
     if args.shortcut_probe:
         from .shortcut_probe import main as probe_main
@@ -43,21 +48,25 @@ def main(argv: list[str] | None = None) -> int:
             print(exc, file=sys.stderr)
             return 1
 
-    from PyQt6.QtCore import QLockFile
     from PyQt6.QtWidgets import QApplication
+
     from .gui.window import Window
+    from .integrations.instance_lock import instance_lock, runtime_directory
 
     app = QApplication([sys.argv[0]])
     app.setApplicationName('ScreenFlux')
     lock = None
     if not args.demo:
-        runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/tmp/screenflux-{os.getuid()}'))
-        runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock = QLockFile(str(runtime / 'screenflux.lock'))
+        lock = instance_lock(runtime_directory())
         if not lock.tryLock(0):
-            return 0
+            print('ScreenFlux is already open or switching profiles.', file=sys.stderr)
+            return 1
     service = DisplayService(backend)
     repository = ProfileRepository(None if args.demo else CONFIG)
     window = Window(service, repository, demo=args.demo)
     window.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        if lock is not None:
+            lock.unlock()

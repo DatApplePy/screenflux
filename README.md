@@ -1,4 +1,4 @@
-# ScreenFlux 0.3.2
+# ScreenFlux 0.4.0
 
 A KDE Plasma Wayland display profile manager and switcher. KDE Display Configuration remains the editor; ScreenFlux saves and reapplies snapshots with `kscreen-doctor`. No root access, no changes to KDE files.
 
@@ -10,41 +10,65 @@ Prerequisites: KDE Plasma 6, `kscreen`, `kcmshell6`, and Python with Qt bindings
 ./run --demo      # safe simulated three-monitor setup
 ./run --list      # query real outputs without changing them
 ./run --diagnose  # inspect both KScreen CLI outputs
-./run            # real application
+./run            # Profile Manager
+./run --quick-switch        # keyboard-driven profile picker
+./run --quick-switch --demo # simulated picker, no real display or profile changes
 ```
 
 ## Set Meta+P
 
 1. Open System Settings → Keyboard → Shortcuts.
 2. Clear the existing **Switch Display** / **Display Configuration** Meta+P shortcut.
-3. Add a command shortcut using the absolute path to the project's `run` executable.
+3. Add a command shortcut using the absolute path to the project's `run` executable followed by `--quick-switch`.
 4. Assign Meta+P. The application does not modify global KDE shortcuts.
 
-## Quick Switcher experiment (no display changes)
+## Quick Switcher
 
-This release contains a keyboard/focus probe, not the finished Quick Switcher.
-The regular profile manager and existing profile JSON format are unchanged.
-The probe deliberately never queries or modifies display configuration.
+- Hold Meta and press P to open the profile list, initially highlighting the
+  active saved profile. If no saved profile matches, Current is shown first.
+- Only saved profiles compatible with the connected display topology are listed.
+  Other hardware capabilities and mode availability are validated on application.
+- Keep Meta held and press P to cycle forward, or Shift+P to cycle backward.
+  KDE's global shortcut may launch another process; that process forwards the
+  activation to the existing selection session over a user-local socket.
+- Release Meta to apply the selected profile, only if different from the starting
+  selection. Returning to the starting selection performs no write.
+- Confirm the new configuration within 15 seconds or it is rolled back, just as
+  in the Profile Manager. A detected external state change before application
+  cancels the switch.
+- Escape (if delivered by KDE) and focus loss cancel the selection. KDE's
+  Meta+Esc shortcut may instead open another application, which also cancels
+  via focus loss. No shortcut assignments are changed automatically.
+- If Meta is already released at window activation, or a release event is missed,
+  the selection is cancelled rather than applying a profile. No fixed timeout
+  limits a normally focused selection while Meta remains held.
+- The Profile Manager and Quick Switcher are mutually exclusive for their entire
+  lifetime, including the KDE configurator and confirmation/rollback. Close the
+  manager before using the Quick Switcher. Concurrent shortcuts during a
+  confirmation are ignored.
 
-1. In KDE Shortcuts, temporarily assign Meta+P to the **absolute** path to
-   `run` followed by `--shortcut-probe` (instead of the regular ScreenFlux
-   command). Remove any conflicting assignment first.
-2. Hold Meta, press P once and wait for the probe to open. Press P two more
-   times without releasing Meta, then release Meta. Repeat with Escape and
-   with a very quick Meta+P tap.
-3. Examine the log from a fish terminal:
+The current implementation starts on demand and exits when the interaction
+finishes; there is no resident service to install. Very fast or repeated
+shortcuts before activation may be ignored. Local Qt auto-repeat is ignored;
+global shortcut invocations delivered by KDE cannot distinguish held-P repeat
+from a new press and each accepted invocation advances the list.
 
-   ```fish
-   tail -n 100 "$XDG_RUNTIME_DIR/screenflux-shortcut-probe.log"
-   ```
+For safe live testing, temporarily bind Meta+P to `run --quick-switch --demo`
+with the absolute executable path. The four demo profiles are simulated, and
+neither real displays nor saved profiles are touched. Invoking the switcher
+from a terminal without Meta held closes it on activation.
 
-The log records local Qt key events, repeated shortcut invocations delivered
-via a local socket, focus and modifier state. A session closes on observed
-Meta release, Escape, focus loss after activation or a 10-second test timeout.
-The four names are simulated profiles. No actual profile application is
-possible. Shift+P is tested only if delivered locally by Qt. No KDE shortcuts
-are changed automatically. Live Wayland shortcut delivery needs manual
-verification before 0.4.0; offscreen tests cannot establish it.
+The log can be inspected with:
+
+```fish
+tail -n 100 "$XDG_RUNTIME_DIR/screenflux-quick.log"
+tail -n 100 "$XDG_RUNTIME_DIR/screenflux-quick-demo.log"
+```
+
+The previous read-only experiment (`run --shortcut-probe`) is also retained.
+Its log is `$XDG_RUNTIME_DIR/screenflux-shortcut-probe.log`.
+The actual 0.4.0 popup, KDE focus and IPC behavior still require live Wayland
+testing; simulated unit tests cannot establish them.
 
 ## Using profiles
 
@@ -74,7 +98,7 @@ The application restores active output settings and the enabled/disabled states.
 
 ## Storage
 
-Profiles live in `${XDG_CONFIG_HOME:-$HOME/.config}/screenflux/profiles.json` with `schema_version: 1`. When the new file does not exist, ScreenFlux reads profiles from the former ScreenSwitch location (`screenswitch/profiles.json` under the same XDG config directory). The next explicit save or delete writes the new file; the old file is left untouched. If both files exist, the ScreenFlux file takes precedence. Close older ScreenSwitch instances before switching to ScreenFlux. Older nonempty profile schemas are not migrated. An old preferences-only file with an empty profiles list is accepted and replaced on the next explicit save. Nonempty old, corrupt or unknown-schema files are protected; if needed, rename that file manually before starting ScreenFlux. Writes use temporary files and atomic replacement.
+Profiles live in `${XDG_CONFIG_HOME:-$HOME/.config}/screenflux/profiles.json` with `schema_version: 1`. If the file does not exist, ScreenFlux starts without saved profiles. Only the current schema is supported; corrupt files and files with a missing or unsupported schema version are not overwritten. If needed, back up and rename an incompatible file manually before starting ScreenFlux. Writes use temporary files and atomic replacement.
 
 ## Development
 
@@ -88,7 +112,10 @@ screenflux/
 ├── app.py                       # composition root and CLI
 ├── core/                        # Qt-free profile orchestration and matching
 │   ├── profile_manager.py
-│   └── profile_matcher.py
+│   ├── profile_matcher.py
+│   ├── quick_selection.py       # single-use selection state machine
+│   └── switch_transaction.py     # apply, confirm, rollback
+├── integrations/               # shared lock and Quick Switcher IPC launcher
 ├── shortcut_probe.py            # isolated keyboard/focus experiment
 ├── models/                      # Output, DisplayMode, OutputCapabilities,
 │                                # OutputSettings, Setting, Profile
@@ -99,7 +126,7 @@ screenflux/
 │   └── demo.py                   # simulated displays
 ├── services/                    # capture, apply/rollback orchestration, preview
 ├── repositories/                # versioned JSON persistence
-└── gui/                         # Qt window, preview, confirm, configurator launcher
+└── gui/                         # manager, quick switcher, preview, confirmation
 ```
 
 Tests include a 105-mode fixture based on the provided real text and JSON dumps, simulated display changes, profile persistence, and GUI workflow.

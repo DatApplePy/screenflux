@@ -1,0 +1,45 @@
+"""A Qt-independent, single-use Quick Switcher selection session."""
+from enum import Enum, auto
+
+from ..models import Profile
+from ..services.profile_service import can_apply
+from .profile_manager import ProfileState
+
+
+class SelectionPhase(Enum):
+    OPENING = auto()
+    SELECTING = auto()
+    FINISHED = auto()
+
+
+class QuickSelection:
+    """Navigation is side-effect-free; only release can return a target."""
+
+    def __init__(self, state: ProfileState, profiles: list[Profile]):
+        self.original = state.current
+        self.profiles = [p for p in profiles if can_apply(p, state.outputs)]
+        if state.active is not None and state.active in self.profiles:
+            self.initial_index = self.profiles.index(state.active)
+        else:
+            self.profiles.insert(0, state.current)
+            self.initial_index = 0
+        self.index = self.initial_index
+        self.phase = SelectionPhase.OPENING
+
+    def activate(self, meta_pressed: bool) -> None:
+        if self.phase is SelectionPhase.OPENING:
+            self.phase = SelectionPhase.SELECTING if meta_pressed else SelectionPhase.FINISHED
+
+    def cycle(self, direction: int = 1) -> None:
+        if self.phase is SelectionPhase.SELECTING:
+            self.index = (self.index + direction) % len(self.profiles)
+
+    def release(self) -> Profile | None:
+        target = None
+        if self.phase is SelectionPhase.SELECTING and self.index != self.initial_index:
+            target = self.profiles[self.index]
+        self.phase = SelectionPhase.FINISHED
+        return target
+
+    def cancel(self) -> None:
+        self.phase = SelectionPhase.FINISHED

@@ -57,6 +57,31 @@
       "args": [
         "--shortcut-probe"
       ]
+    },
+    {
+      "name": "ScreenFlux: Quick Switcher",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "screenflux",
+      "python": "/usr/bin/python3",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "args": [
+        "--quick-switch"
+      ]
+    },
+    {
+      "name": "ScreenFlux: Quick Switcher demo",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "screenflux",
+      "python": "/usr/bin/python3",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "args": [
+        "--quick-switch",
+        "--demo"
+      ]
     }
   ]
 }

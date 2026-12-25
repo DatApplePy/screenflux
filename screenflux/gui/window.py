@@ -39,7 +39,7 @@ class Window(QDialog):
 
         self.setWindowTitle("ScreenFlux")
         self.resize(760, 470)
-        config_error = self._load_preferences()
+        config_error = self._load_profiles()
         self._build_ui()
         self._connect_shortcuts()
         self.refresh()
@@ -47,7 +47,7 @@ class Window(QDialog):
             self.status.setText(config_error)
         self.list.setFocus()
 
-    def _load_preferences(self) -> str:
+    def _load_profiles(self) -> str:
         try:
             self.manager.load()
         except (OSError, ValueError, TypeError, KeyError) as exc:

@@ -20,24 +20,31 @@ class TestRepository(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())['schema_version'], 1)
             self.assertFalse(path.with_suffix('.tmp').exists())
 
-    def test_empty_legacy_file(self):
+    def test_missing_config_starts_empty(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'profiles.json'
-            path.write_text('{"primary":"old","profiles":[],"extended_layouts":{}}')
             repo = ProfileRepository(path)
             self.assertEqual(repo.load(), [])
-            repo.save([capture('Desk', DemoBackend().outputs())])
-            self.assertEqual(json.loads(path.read_text())['schema_version'], 1)
+            self.assertFalse(path.exists())
 
-    def test_unknown_and_old_nonempty_schemas_protected(self):
+    def test_unsupported_schemas_protected(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'profiles.json'
-            for data in ({'schema_version': 42, 'profiles': []}, {'profiles': [{'name': 'old'}]}):
-                raw = json.dumps(data)
-                path.write_text(raw)
-                with self.assertRaises(ValueError):
-                    ProfileRepository(path).save([])
-                self.assertEqual(path.read_text(), raw)
+            for data in (
+                {'schema_version': 42, 'profiles': []},
+                {'schema_version': True, 'profiles': []},
+                {'profiles': [{'name': 'old'}]},
+                {'primary': 'old', 'profiles': [], 'extended_layouts': {}},
+            ):
+                with self.subTest(data=data):
+                    raw = json.dumps(data)
+                    path.write_text(raw)
+                    repo = ProfileRepository(path)
+                    with self.assertRaises(ValueError):
+                        repo.load()
+                    with self.assertRaises(ValueError):
+                        repo.save([])
+                    self.assertEqual(path.read_text(), raw)
 
     def test_demo_repository_does_not_persist(self):
         repo = ProfileRepository(None)
@@ -52,38 +59,17 @@ class TestRepository(unittest.TestCase):
                 ProfileRepository(path).save([])
             self.assertEqual(path.read_text(), '{broken')
 
-    def test_renamed_config_reads_old_and_writes_new(self):
+    def test_repository_only_uses_configured_path(self):
         profile = capture('Desk', DemoBackend().outputs())
         with tempfile.TemporaryDirectory() as d:
             old = Path(d) / 'screenswitch' / 'profiles.json'
             new = Path(d) / 'screenflux' / 'profiles.json'
             ProfileRepository(old).save([profile])
             old_bytes = old.read_bytes()
-            repo = ProfileRepository(new, legacy_path=old)
-            self.assertEqual(repo.load(), [profile])
+            repo = ProfileRepository(new)
+            self.assertEqual(repo.load(), [])
             self.assertFalse(new.exists())
             repo.save([])
             self.assertEqual(repo.load(), [])
             self.assertEqual(old.read_bytes(), old_bytes)
             self.assertTrue(new.exists())
-
-    def test_renamed_config_protects_corrupt_old_file(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = Path(d) / 'old.json'
-            new = Path(d) / 'new.json'
-            old.write_text('{broken')
-            repo = ProfileRepository(new, legacy_path=old)
-            with self.assertRaises(ValueError):
-                repo.save([])
-            self.assertFalse(new.exists())
-            self.assertEqual(old.read_text(), '{broken')
-
-    def test_renamed_config_does_not_fall_back_over_corrupt_new_file(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = Path(d) / 'old.json'
-            new = Path(d) / 'new.json'
-            ProfileRepository(old).save([])
-            new.write_text('{broken')
-            repo = ProfileRepository(new, legacy_path=old)
-            with self.assertRaises(ValueError):
-                repo.load()

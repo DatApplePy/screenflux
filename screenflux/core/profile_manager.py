@@ -7,7 +7,7 @@ from ..models import Output, Profile, ProfileType
 from ..repositories.profile_repository import ProfileRepository
 from ..services.display_service import DisplayChange, DisplayService
 from ..services.profile_service import can_apply, create_current_profile
-from .profile_matcher import find_matching_profile
+from .profile_matcher import find_matching_profile, matches_profile
 
 
 @dataclass
@@ -59,6 +59,18 @@ class ProfileManager:
         state = self.refresh()
         if not can_apply(target, state.outputs):
             raise DisplayError('Profile is not applicable to the connected displays.')
+        return DisplayChange(state.current, target)
+
+    def prepare_switch(self, target: Profile, original: Profile) -> DisplayChange | None:
+        """Reject external configuration changes during a selection session."""
+        state = self.refresh()
+        baseline = replace(original, kind=ProfileType.CUSTOM)
+        if not matches_profile(baseline, state.outputs):
+            raise DisplayError('Display configuration changed while selecting; open Quick Switcher again.')
+        if not can_apply(target, state.outputs):
+            raise DisplayError('Profile is not applicable to the connected displays.')
+        if matches_profile(target, state.outputs):
+            return None
         return DisplayChange(state.current, target)
 
     def apply(self, change: DisplayChange) -> None:
