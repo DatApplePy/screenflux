@@ -1,4 +1,4 @@
-# ScreenFlux 0.4.0
+# ScreenFlux 0.5.0
 
 A KDE Plasma Wayland display profile manager and switcher. KDE Display Configuration remains the editor; ScreenFlux saves and reapplies snapshots with `kscreen-doctor`. No root access, no changes to KDE files.
 
@@ -25,17 +25,29 @@ Prerequisites: KDE Plasma 6, `kscreen`, `kcmshell6`, and Python with Qt bindings
 ## Quick Switcher
 
 - Hold Meta and press P to open the profile list, initially highlighting the
-  active saved profile. If no saved profile matches, Current is shown first.
-- Only saved profiles compatible with the connected display topology are listed.
+  active saved profile. An unplugged display saved as disabled does not
+  prevent recognition of an otherwise matching profile, nor does an omitted
+  display that is currently disabled. Missing required displays or unexpected
+  active displays prevent a match. When multiple saved profiles match, the
+  last explicitly applied matching profile takes precedence over list order.
+  If no saved profile matches, Current is shown first.
+- Only saved profiles compatible with the connected display topology are listed,
+  in their saved Profile Manager order. Extra connected displays do not prevent
+  applicability: an omitted active display will be disabled when switching.
   Other hardware capabilities and mode availability are validated on application.
+- The Quick Switcher uses the same profile theme icons and fallback as the
+  Profile Manager. The checkmark stays on the initial selection while the
+  highlight moves during navigation.
 - Keep Meta held and press P to cycle forward, or Shift+P to cycle backward.
   KDE's global shortcut may launch another process; that process forwards the
   activation to the existing selection session over a user-local socket.
 - Release Meta to apply the selected profile, only if different from the starting
-  selection. Returning to the starting selection performs no write.
-- Confirm the new configuration within 15 seconds or it is rolled back, just as
-  in the Profile Manager. A detected external state change before application
-  cancels the switch.
+  selection. Returning to the starting selection performs no write. Selecting a
+  different profile with an equivalent live configuration records its identity
+  without a display write or confirmation dialog.
+- Confirm a changed display configuration within 15 seconds or it is rolled
+  back, just as in the Profile Manager. A detected external state change before application
+  cancels the switch (including a changed physical topology during selection).
 - Escape (if delivered by KDE) and focus loss cancel the selection. KDE's
   Meta+Esc shortcut may instead open another application, which also cancels
   via focus loss. No shortcut assignments are changed automatically.
@@ -67,22 +79,95 @@ tail -n 100 "$XDG_RUNTIME_DIR/screenflux-quick-demo.log"
 
 The previous read-only experiment (`run --shortcut-probe`) is also retained.
 Its log is `$XDG_RUNTIME_DIR/screenflux-shortcut-probe.log`.
-The actual 0.4.0 popup, KDE focus and IPC behavior still require live Wayland
-testing; simulated unit tests cannot establish them.
+Live KDE Wayland focus, global shortcuts and IPC behavior require manual
+regression testing; simulated unit tests cannot establish them.
 
 ## Using profiles
 
 - **Current** shows the actual configuration from KDE and is neither applicable nor deletable. No profiles are generated.
 - **Display Configuration** opens `kcmshell6 kcm_kscreen` asynchronously. ScreenFlux's entire window is disabled while the subprocess runs. Apply changes in KDE, then close it. Current is refreshed automatically; no save dialog appears.
-- **Save Current** queries the live configuration again and saves it under a name.
-- **Delete profile** removes only user-created profiles after confirmation.
-- Select a saved profile to preview its own mode, rotation, scale and position. Mirrored displays are displayed separately and labeled.
+- **Save Current** queries the live configuration again and creates a new named profile. Names are unique regardless of case. To replace a saved snapshot, use **Update from Current** instead.
+- Each saved profile has an overflow menu (three dots, right-click or Shift+F10): **Rename** (case-only changes are allowed), **Update from Current** (captures live configuration after confirmation without changing the displays), **Change icon** (curated theme icons or Default), **Edit description** (optional text shown in the tooltip), **Export** (single-profile JSON file), and **Delete profile** (with confirmation). The profile UUID and list position are preserved when editing a profile.
+- Drag a saved profile to reorder it, or select it and use Ctrl+Up / Ctrl+Down. Current remains pinned at the top. The saved order is shared with the Quick Switcher. Selection, opening a menu and reordering do not apply a profile; use Enter, double-click or Apply profile to apply.
+- The Profile Manager uses a Qt model/view list with theme icons (fallback if unavailable) and a separate active-profile indicator.
+- **Layout** previews the selected snapshot's own mode, rotation, scale and position. Mirrored displays are displayed separately and labeled.
+- **Properties** shows the recorded configuration of each output of the selected snapshot, including disabled outputs. The live connection label is separate from the recorded values. Unknown values are displayed as Not recorded; captured unsupported capabilities are distinguished.
+- **Diff** compares a saved profile against a fresh Current read when opened or when another saved profile is selected. Refresh also updates the comparison. Differences are grouped by output and classified as Changed, Unavailable / unknown or Informational (e.g. recorded-only properties). Select a row to see its explanation; informational differences can be hidden. Mode comparison uses current mode characteristics rather than assuming mode IDs are persistent. This is a read-only comparison, not a guarantee of applicability; final application still validates the live configuration.
 - **Apply profile** changes the active configuration using a single KScreen command and reads it back. Confirm within 15 seconds or ScreenFlux attempts rollback. Rejection, timeout or a detected mismatch also triggers rollback.
 - The demo cannot launch the real configurator. All demo changes are simulated.
+
+## Import and export
+
+Use **Export…** in a saved profile's overflow menu to save one profile as
+`<name>.screenflux.json`. Use **Import profile…** below the profile list to
+select the file, review its display count, choose its name and confirm.
+Import appends the profile to the list and selects it; it never applies
+a display configuration. Current cannot be exported or imported.
+
+- An unused UUID is preserved. If the UUID already exists, the dialog
+  explicitly offers **Import copy**, which generates a new UUID. Existing
+  profiles are never overwritten by import.
+- Name conflicts are case-insensitive, and the name must be changed before
+  import can proceed. Cancelling leaves storage and selection unchanged.
+- The exchange format is independent of the local repository schema:
+
+```json
+{
+  "format": "screenflux-profile",
+  "version": 1,
+  "profile": { "...": "complete saved profile record" }
+}
+```
+
+  Version 1 contains the full profile record, including display identities,
+  disabled outputs, exact modes and refresh rates, optional properties,
+  capabilities, UUID, icon and description. The local schema remains 2.
+  The example above is illustrative, not an importable profile.
+- Import rejects invalid or unsupported exchange files, including malformed
+  types, duplicate JSON keys, invalid modes, rotations, property values,
+  duplicate display keys and invalid active mirror dependencies.
+  Limits: 1 MiB per file, 64 displays, bounded numeric values.
+  A different hardware topology is allowed; live applicability is checked
+  separately by the existing switching workflow.
+- Export uses an atomic same-directory temporary file; replacing an existing
+  file requires explicit confirmation. New files are published without
+  overwriting by using a hard link (a filesystem supporting hard links is
+  required for this operation). The local profile repository and application state file are protected
+  from export.
+- Exchange files are plain JSON, not encrypted. They may include monitor
+  identifiers, user-supplied descriptions and local ICC profile paths.
+  ICC files themselves are not embedded. Review a file before sharing it.
 
 ## Snapshot and apply behavior
 
 The backend merges the text (`-o`) and JSON (`-j`) reads. It compares common topology, activation, geometry, mode IDs and properties before accepting a snapshot, retrying one inconsistent pair. UUIDs come from the text read; full-precision refresh rates come from JSON. Duplicate display modes remain separate. Mode IDs are resolved against current mode characteristics; ambiguous modes without a compatible ID are rejected, rather than silently selecting a different mode.
+
+### Desired activation state
+
+A profile specifies the displays that should be active. A connected display
+not recorded in the profile is implicitly disabled; an already inactive
+one requires no action. The profile only requires its enabled displays to be
+connected, and at least one display must be enabled.
+
+| Live state / Saved state | Enabled | Disabled | Omitted |
+| --- | --- | --- | --- |
+| Active | No-op | Disable | Disable |
+| Inactive | Enable | No-op | No-op |
+| Disconnected | Error | No-op | No-op |
+
+This decision table is shared by applicability, active-profile matching,
+Diff, command generation and readback. Diff reports an omitted active output
+as a pending disable and an omitted inactive output as informational. Matching
+still compares active display properties. The repository format is unchanged.
+
+A topology change during Quick Switcher selection or between capturing the
+transaction and applying it cancels the switch. Readback checks the actual
+pre-apply connected set, not the profile's saved set. Rollback restores the
+captured configuration, but refuses to disable newly connected outputs that
+were absent from the backup. A previously disabled display may be unplugged
+without preventing rollback.
+
+### Recorded configuration
 
 Each connected output is captured, including disabled ones. The saved fields include activation, priority, mode, position, scale, rotation, mirror source UUID, and supported optional properties:
 
@@ -98,7 +183,42 @@ The application restores active output settings and the enabled/disabled states.
 
 ## Storage
 
-Profiles live in `${XDG_CONFIG_HOME:-$HOME/.config}/screenflux/profiles.json` with `schema_version: 1`. If the file does not exist, ScreenFlux starts without saved profiles. Only the current schema is supported; corrupt files and files with a missing or unsupported schema version are not overwritten. If needed, back up and rename an incompatible file manually before starting ScreenFlux. Writes use temporary files and atomic replacement.
+Profiles live in `${XDG_CONFIG_HOME:-$HOME/.config}/screenflux/profiles.json`. If the file does not exist, ScreenFlux starts without saved profiles. Version 0.5.0 uses `schema_version: 2`, with a persistent UUID, optional icon and description per saved profile. Current remains virtual and has no saved ID. Profile order is the order of the JSON array.
+
+A valid v0.4.0 schema-1 file is upgraded atomically on first load, assigning each saved profile a UUID once. The existing ScreenFlux path is unchanged; unversioned configurations and the former ScreenSwitch path are not supported. Invalid files (including conflicting case-insensitive profile names, malformed nested display fields, duplicate JSON keys or non-finite numbers) are not overwritten. Local and exported snapshots share intrinsic data validation. Back up `profiles.json` before upgrading if you need to return to v0.4.0: the older version cannot read schema 2. Writes use uniquely named private temporary files, flush the file data, and atomically replace the store. A failed write does not update the in-memory collection.
+
+### Last applied profile
+
+The adjacent `state.json` stores only `last_applied_profile_id` (a saved UUID or
+`null`). It is separate from the profile repository and never exported with a
+profile. Both frontends update it after a successful Keep or an explicitly
+selected profile whose configuration already matches the live state. Reverted,
+failed and cancelled selections do not update it. Selecting an equivalent
+profile does not perform a display write or show a confirmation countdown.
+
+The matcher prefers this UUID only if the corresponding saved profile still
+matches the actual display configuration. Otherwise it falls back to the first
+matching saved profile, or Current if none matches. Renaming and reordering do
+not affect the preference; deleting its profile clears it. Simply creating,
+updating or importing a profile does not make it the last applied profile.
+
+The file is created lazily and written atomically with private permissions.
+Missing, invalid or unknown state does not prevent display matching or profile
+management; a stale UUID that no longer exists in the repository is cleared; an invalid state is reported and repaired on the next successful
+explicit apply. A failed state write is reported without reverting an accepted
+display configuration. The in-memory preference remains usable until exit and
+a subsequent explicit apply can retry the write. Demo mode stores the preference
+only in memory. The profile schema and exchange format are unchanged.
+
+## Internal architecture
+
+The Profile Manager and Quick Switcher share `core/switch_transaction.py` and
+`ProfileManager.prepare_switch()`. The activation decision table, display value
+constraints, mode resolution and property comparison live in `models/` and are
+used by both backend application and read-only comparison/validation. Shared
+strict JSON decoding and atomic private-file publication live in `storage.py`;
+profile, application-state and exchange formats retain their individual
+validation and overwrite policies.
 
 ## Development
 
@@ -124,13 +244,24 @@ screenflux/
 │   ├── kscreen_command.py        # mode resolution, CLI encoding and readback
 │   ├── kscreen.py                # subprocess adapter
 │   └── demo.py                   # simulated displays
-├── services/                    # capture, apply/rollback orchestration, preview
+├── services/                    # capture, apply/rollback, preview, diff, exchange
 ├── repositories/                # versioned JSON persistence
 └── gui/                         # manager, quick switcher, preview, confirmation
+    ├── profiles/               # list model, item delegate and list view
+    ├── dialogs/                # profile editing dialogs
+    └── panels/                 # read-only Properties and Diff
 ```
 
-Tests include a 105-mode fixture based on the provided real text and JSON dumps, simulated display changes, profile persistence, and GUI workflow.
+Tests include a 105-mode fixture based on the provided real text and JSON dumps, simulated display changes, profile persistence, semantic profile differences, validated profile exchange, and GUI workflow.
 
 ## Limitations
+
+For the 0.5.0 release candidate verification, see [Release review and manual
+checks](docs/Release%20Review%200.5.0.md).
+
+The Breeze `computer-laptop` icon may produce two Qt SVG warnings on first
+rendering in certain sizes or states. This is a known theme-rendering issue;
+see [Breeze SVG warning](docs/Breeze%20SVG%20Warning.md) for reproduction.
+No icon or Qt warning is suppressed.
 
 Two independent CLI reads cannot provide an atomic external snapshot, even with consistency checks. Other applications and hotplug events can still change state during application. Rollback requires the process, compositor and relevant hardware to remain available. No external watchdog is installed. Do not remove the KDE Display Configuration tool.

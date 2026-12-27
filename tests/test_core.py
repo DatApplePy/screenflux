@@ -35,8 +35,26 @@ class TestCore(unittest.TestCase):
 
     def test_match_rejects_topology_and_priority_change(self):
         p = capture('General', self.backend.outputs())
-        self.assertFalse(matches_profile(p, self.backend.outputs()[:2]))
+        # A missing active output remains a mismatch.
+        self.assertFalse(matches_profile(p, [self.backend.items[0], self.backend.items[2]]))
+        # An omitted inactive output does not prevent an ordinary match.
+        without_tv = capture('Without TV', self.backend.outputs()[:2])
+        self.assertTrue(matches_profile(without_tv, self.backend.outputs()))
+        self.assertFalse(matches_profile(without_tv, self.backend.outputs(), require_exact_topology=True))
+        self.backend.items[-1].enabled = True
+        self.assertFalse(matches_profile(without_tv, self.backend.outputs()))
+        self.backend.items[-1].enabled = False
         self.backend.items[0].priority = 2
+        self.assertFalse(matches_profile(p, self.backend.outputs()))
+
+    def test_match_accepts_missing_saved_disabled_output_only(self):
+        p = capture('General', self.backend.outputs())
+        self.backend.items[-1].connected = False
+        self.assertTrue(matches_profile(p, self.backend.outputs()))
+        self.assertFalse(matches_profile(p, self.backend.outputs(), require_exact_topology=True))
+        self.backend.items[-1].connected = True
+        self.assertTrue(matches_profile(p, self.backend.outputs()))
+        self.backend.items[-1].enabled = True
         self.assertFalse(matches_profile(p, self.backend.outputs()))
 
     def test_match_rejects_ambiguous_mode(self):
@@ -46,40 +64,40 @@ class TestCore(unittest.TestCase):
         o.mode = o.modes[-1]
         self.assertFalse(matches_profile(p, self.backend.outputs()))
 
-    def test_save_match_overwrite_delete(self):
+    def test_create_match_update_delete(self):
         state = self.manager.refresh()
         self.assertIsNone(state.active)
-        saved = self.manager.save_snapshot(state.current, 'General')
+        saved = self.manager.create_profile(state.current, 'General')
         self.assertEqual(self.manager.refresh().active, saved)
         self.assertEqual(self.repo.load(), [saved])
         with self.assertRaises(ValueError):
-            self.manager.save_snapshot(state.current, 'General')
+            self.manager.create_profile(state.current, 'general')
         with self.assertRaises(ValueError):
-            self.manager.save_snapshot(state.current, 'Current')
-        self.manager.save_snapshot(state.current, 'General', overwrite=True)
+            self.manager.create_profile(state.current, 'Current')
+        self.manager.update_profile(saved.id)
         self.assertEqual(len(self.manager.profiles), 1)
-        self.manager.delete(saved)
+        self.manager.delete(saved.id)
         self.assertEqual(self.repo.load(), [])
         with self.assertRaises(ValueError):
-            self.manager.delete(state.current)
+            self.manager.delete(state.current.id)
 
     def test_failed_write_preserves_state(self):
         with patch.object(self.repo, 'save', side_effect=OSError('disk error')):
             with self.assertRaises(OSError):
-                self.manager.save_snapshot(self.manager.refresh().current, 'General')
+                self.manager.create_profile(self.manager.refresh().current, 'General')
         self.assertEqual(self.manager.profiles, [])
 
     def test_prepare_rejects_fresh_topology_change(self):
         p = capture('General', self.backend.outputs())
         self.backend.items[1].connected = False
         with self.assertRaises(DisplayError):
-            self.manager.prepare(p)
+            self.manager.prepare_switch(p)
 
     def test_apply_and_rollback(self):
         p = capture('Gaming', self.backend.outputs())
         p.settings[1].enabled = False
-        self.manager.save_snapshot(p, p.name)
-        change = self.manager.prepare(p)
+        self.manager.create_profile(p, p.name)
+        change = self.manager.prepare_switch(p)
         self.manager.apply(change)
         self.assertEqual(self.manager.refresh().active.name, 'Gaming')
         self.manager.rollback(change)

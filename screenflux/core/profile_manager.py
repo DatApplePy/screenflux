@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import logging
+from copy import deepcopy
 from dataclasses import dataclass, replace
+from pathlib import Path
+from uuid import uuid4
 
 from ..errors import DisplayError
 from ..models import Output, Profile, ProfileType
-from ..repositories.profile_repository import ProfileRepository
+from ..models.profile import normalize_profile_name
+from ..repositories.profile_repository import CONFIG, ProfileRepository
+from ..repositories.state_repository import STATE, StateRepository, state_path_for
 from ..services.display_service import DisplayChange, DisplayService
 from ..services.profile_service import can_apply, create_current_profile
+from ..services.profile_exchange import read_profile, write_profile
+from ..services.profile_validation import validate_snapshot
 from .profile_matcher import find_matching_profile, matches_profile
 
 
@@ -24,54 +32,161 @@ class ProfileManager:
         self.display = display
         self.repository = repository
         self.profiles: list[Profile] = []
+        self.state_repository = StateRepository(state_path_for(repository.path))
+        self.last_applied_profile_id: str | None = None
+        self.state_warning: str | None = None
+
+    def _warn_state(self, message: str) -> None:
+        self.state_warning = message
+        logging.getLogger(__name__).warning(message)
+
+    def _remember(self, profile_id: str | None) -> None:
+        # A failed preference write must not undo an accepted display change.
+        if profile_id == self.last_applied_profile_id and self.state_warning is None:
+            return
+        self.last_applied_profile_id = profile_id
+        try:
+            self.state_repository.save(profile_id)
+        except (OSError, ValueError) as exc:
+            self._warn_state(f'Could not save last applied profile: {exc}')
+        else:
+            self.state_warning = None
+
+    def record_applied(self, profile: Profile) -> None:
+        """Record only an explicitly accepted saved profile, never Current."""
+        if profile.kind == ProfileType.CUSTOM and self.has_profile_id(profile.id):
+            self._remember(profile.id)
+
+    def matching_profile(self, outputs: list[Output]) -> Profile | None:
+        return find_matching_profile(self.profiles, outputs, preferred_id=self.last_applied_profile_id)
 
     def load(self) -> list[Profile]:
         self.profiles = self.repository.load()
+        self.last_applied_profile_id = None
+        self.state_warning = None
+        try:
+            profile_id = self.state_repository.load()
+        except (OSError, ValueError) as exc:
+            self._warn_state(f'Could not read application state; using saved profile order: {exc}')
+        else:
+            self.last_applied_profile_id = profile_id
+            if profile_id is not None and not self.has_profile_id(profile_id):
+                # The profile may have been removed outside this application.
+                # Do not let a later import accidentally resurrect the preference.
+                self._remember(None)
         return self.profiles
 
     def refresh(self) -> ProfileState:
         outputs = self.display.connected_outputs()
         return ProfileState(outputs, create_current_profile(outputs),
-                            find_matching_profile(self.profiles, outputs))
+                            self.matching_profile(outputs))
 
-    def save_snapshot(self, snapshot: Profile, name: str, *, overwrite: bool = False) -> Profile:
-        name = name.strip()
-        if not name or name.casefold() == 'current':
-            raise ValueError('Profile name is empty or reserved.')
-        if any(p.name == name for p in self.profiles) and not overwrite:
+    def validate_name(self, name: str, *, excluding: str | None = None) -> str:
+        """Normalize and validate a name without changing the saved profiles."""
+        name = normalize_profile_name(name)
+        if any(p.name.casefold() == name.casefold() and p.id != excluding for p in self.profiles):
             raise ValueError(f'Profile {name!r} already exists.')
-        profile = replace(snapshot, name=name, kind=ProfileType.CUSTOM)
-        profiles = [p for p in self.profiles if p.name != name] + [profile]
+        return name
+
+    def _index(self, profile_id: str) -> int:
+        if profile_id is not None:
+            for index, profile in enumerate(self.profiles):
+                if profile.kind == ProfileType.CUSTOM and profile.id == profile_id:
+                    return index
+        raise ValueError('Saved profile not found.')
+
+    def _save(self, profiles: list[Profile]) -> None:
         self.repository.save(profiles)
         self.profiles = profiles
+
+    def _replace(self, index: int, profile: Profile) -> Profile:
+        profiles = list(self.profiles)
+        profiles[index] = profile
+        self._save(profiles)
         return profile
 
-    def delete(self, profile: Profile) -> None:
-        if profile.kind != ProfileType.CUSTOM or profile not in self.profiles:
-            raise ValueError('Only saved custom profiles can be deleted.')
+    def create_profile(self, snapshot: Profile, name: str, *, icon: str | None = None,
+                       description: str | None = None) -> Profile:
+        name = self.validate_name(name)
+        # A newly created profile receives its own identity, even when it is
+        # copied from an existing saved snapshot.
+        profile = Profile(name, deepcopy(snapshot.settings), icon=icon, description=description)
+        self._save([*self.profiles, profile])
+        return profile
+
+    def rename_profile(self, profile_id: str, new_name: str) -> Profile:
+        index = self._index(profile_id)
+        name = self.validate_name(new_name, excluding=profile_id)
+        return self._replace(index, replace(self.profiles[index], name=name))
+
+    def update_profile(self, profile_id: str) -> Profile:
+        """Replace only display settings with a fresh live snapshot."""
+        index = self._index(profile_id)
+        snapshot = create_current_profile(self.display.connected_outputs())
+        return self._replace(index, replace(self.profiles[index], settings=deepcopy(snapshot.settings)))
+
+    def update_metadata(self, profile_id: str, *, icon: str | None,
+                        description: str | None) -> Profile:
+        index = self._index(profile_id)
+        return self._replace(index, replace(self.profiles[index], icon=icon, description=description))
+
+    def read_import(self, path: Path) -> Profile:
+        return read_profile(path)
+
+    def has_profile_id(self, profile_id: str) -> bool:
+        return any(p.id == profile_id for p in self.profiles)
+
+    def import_profile(self, profile: Profile, name: str, *, as_copy: bool = False) -> Profile:
+        imported = validate_snapshot(profile)
+        name = self.validate_name(name)
+        if self.has_profile_id(imported.id) and not as_copy:
+            raise ValueError('Profile UUID already exists; import explicitly as a copy.')
+        if as_copy:
+            new_id = str(uuid4())
+            while self.has_profile_id(new_id):
+                new_id = str(uuid4())
+            imported = replace(imported, id=new_id)
+        imported = replace(imported, name=name)
+        self._save([*self.profiles, imported])
+        return imported
+
+    def export_profile(self, profile_id: str, path: Path, *, overwrite: bool = False) -> None:
+        profile = self.profiles[self._index(profile_id)]
+        # Also protect the real store when demo mode uses an in-memory repository.
+        store = self.repository.path or CONFIG
+        for protected in (store, store.with_suffix('.tmp'), self.state_repository.path or STATE):
+            if (path.resolve() == protected.resolve()
+                    or (path.exists() and protected.exists() and path.samefile(protected))):
+                raise ValueError('Cannot export over the active profile repository or application state.')
+        write_profile(path, profile, overwrite=overwrite)
+
+    def reorder_profiles(self, ordered_ids: list[str]) -> None:
+        by_id = {p.id: p for p in self.profiles}
+        if len(ordered_ids) != len(self.profiles) or set(ordered_ids) != set(by_id):
+            raise ValueError('New order must contain each saved profile exactly once.')
+        self._save([by_id[profile_id] for profile_id in ordered_ids])
+
+    def delete(self, profile_id: str) -> None:
+        index = self._index(profile_id)
         profiles = list(self.profiles)
-        profiles.remove(profile)
-        self.repository.save(profiles)
-        self.profiles = profiles
+        del profiles[index]
+        self._save(profiles)
+        if self.last_applied_profile_id == profile_id:
+            self._remember(None)
 
-    def prepare(self, target: Profile) -> DisplayChange:
-        # Validate against a fresh snapshot, not potentially stale UI state.
-        state = self.refresh()
-        if not can_apply(target, state.outputs):
+    def prepare_switch(self, target: Profile, original: Profile | None = None) -> DisplayChange | None:
+        """Prepare an explicit selection; reject stale Quick Switcher sessions."""
+        outputs = self.display.connected_outputs()
+        current = create_current_profile(outputs)
+        if original is not None:
+            baseline = replace(original, kind=ProfileType.CUSTOM)
+            if not matches_profile(baseline, outputs, require_exact_topology=True):
+                raise DisplayError('Display configuration changed while selecting; open Quick Switcher again.')
+        if not can_apply(target, outputs):
             raise DisplayError('Profile is not applicable to the connected displays.')
-        return DisplayChange(state.current, target)
-
-    def prepare_switch(self, target: Profile, original: Profile) -> DisplayChange | None:
-        """Reject external configuration changes during a selection session."""
-        state = self.refresh()
-        baseline = replace(original, kind=ProfileType.CUSTOM)
-        if not matches_profile(baseline, state.outputs):
-            raise DisplayError('Display configuration changed while selecting; open Quick Switcher again.')
-        if not can_apply(target, state.outputs):
-            raise DisplayError('Profile is not applicable to the connected displays.')
-        if matches_profile(target, state.outputs):
+        if matches_profile(target, outputs):
             return None
-        return DisplayChange(state.current, target)
+        return DisplayChange(current, target)
 
     def apply(self, change: DisplayChange) -> None:
         self.display.apply(change)

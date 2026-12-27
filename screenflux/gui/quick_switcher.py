@@ -1,11 +1,12 @@
 """Keyboard-only popup. Actual display operations live outside this widget."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import QDialog, QListWidget, QListWidgetItem, QVBoxLayout
 
 from ..core.quick_selection import QuickSelection, SelectionPhase
+from .profile_icons import profile_icon
 
 
 class QuickSwitcher(QDialog):
@@ -26,8 +27,10 @@ class QuickSwitcher(QDialog):
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.list.setUniformItemSizes(True)
+        self.list.setIconSize(QSize(24, 24))
         for i, profile in enumerate(selection.profiles):
-            item = QListWidgetItem(('✓  ' if i == selection.initial_index else '    ') + profile.name)
+            item = QListWidgetItem(profile_icon(profile.icon),
+                                   ('✓  ' if i == selection.initial_index else '    ') + profile.name)
             self.list.addItem(item)
         self.list.setCurrentRow(selection.index)
         layout.addWidget(self.list)

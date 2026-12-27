@@ -1,9 +1,10 @@
-"""Shared-core transaction for a committed Quick Switcher choice."""
+"""Shared transaction for explicit selections in either frontend."""
 from collections.abc import Callable
 from enum import Enum, auto
 
 from ..errors import DisplayError
 from ..models import Profile
+from ..services.display_service import DisplayChange
 from .profile_manager import ProfileManager
 
 
@@ -13,27 +14,35 @@ class SwitchResult(Enum):
     REVERTED = auto()
 
 
-def commit_switch(manager: ProfileManager, target: Profile, original: Profile,
+class RollbackError(DisplayError):
+    """An attempted rollback failed; manual display recovery may be needed."""
+
+
+def _restore(manager: ProfileManager, change: DisplayChange, cause: Exception | None = None) -> None:
+    try:
+        manager.rollback(change)
+    except Exception as exc:
+        prefix = f'{cause}\n' if cause is not None else ''
+        raise RollbackError(f'{prefix}Could not restore the previous configuration: {exc}. '
+                            'Use KDE Display Configuration to recover.') from exc
+
+
+def commit_switch(manager: ProfileManager, target: Profile, original: Profile | None,
                   confirm: Callable[[], bool]) -> SwitchResult:
     change = manager.prepare_switch(target, original)
     if change is None:
+        # The identity may change without any physical display changes.
+        manager.record_applied(target)
         return SwitchResult.UNCHANGED
     try:
         manager.apply(change)
         keep = confirm()
     except Exception as exc:
         # Application can fail after partially changing displays.
-        try:
-            manager.rollback(change)
-        except Exception as rollback_error:
-            raise DisplayError(f'{exc}\nCould not restore the previous configuration: {rollback_error}. '
-                               'Use KDE Display Configuration to recover.') from rollback_error
+        _restore(manager, change, exc)
         raise DisplayError(f'{exc}\nPrevious configuration restored.') from exc
     if keep:
+        manager.record_applied(target)
         return SwitchResult.KEPT
-    try:
-        manager.rollback(change)
-    except Exception as exc:
-        raise DisplayError(f'Could not restore the previous configuration: {exc}. '
-                           'Use KDE Display Configuration to recover.') from exc
+    _restore(manager, change)
     return SwitchResult.REVERTED

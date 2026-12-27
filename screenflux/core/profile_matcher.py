@@ -1,36 +1,43 @@
 """Identify a saved profile by its live, applicable configuration."""
 from dataclasses import fields
 
+from ..errors import DisplayError
 from ..models import Output, OutputSettings, Profile, ProfileType
 from ..models.comparison import relevant_property, same_value
+from ..models.display_state import DisplayAction, activation_plan
+from ..models.mode_selection import has_compatible_mode_id
 
 
-def matches_profile(profile: Profile, outputs: list[Output]) -> bool:
+def matches_profile(profile: Profile, outputs: list[Output], *, require_exact_topology: bool = False) -> bool:
+    """Match the desired active set; omitted and absent inactive outputs are irrelevant.
+
+    An in-progress switch can request exact topology to reject any hotplug
+    since the original snapshot, even if an unplugged display was disabled.
+    """
     connected = {o.key: o for o in outputs if o.connected}
     saved = {s.key: s for s in profile.settings}
-    # Require exact topology for identification, even if a profile is still
-    # applicable when a previously disabled monitor is unplugged.
-    if (profile.kind != ProfileType.CUSTOM or set(saved) != set(connected)
-            or len(saved) != len(profile.settings)
-            or not any(s.enabled for s in saved.values())):
+    if profile.kind == ProfileType.CURRENT or (require_exact_topology and set(saved) != set(connected)):
+        return False
+    try:
+        actions = activation_plan(profile, outputs)
+    except DisplayError:
+        return False
+    if any(action != DisplayAction.NO_OP for action in actions.values()):
         return False
     ids = {o.runtime_id: o.key for o in connected.values() if o.runtime_id}
-    for key, s in saved.items():
-        o = connected[key]
-        if s.enabled != o.enabled:
-            return False
-        if not s.enabled:
+    for key, o in connected.items():
+        s = saved.get(key)
+        if s is None or not s.enabled:
             continue  # KDE may recompute inactive output properties.
-        if (s.mode is None or o.mode is None or not s.mode.matches(o.mode)
-                or s.mode.preferred != o.mode.preferred):
+        if s.mode is None or o.mode is None or not s.mode.same_spec(o.mode):
             return False
         # Identical modes are not always interchangeable. When IDs have been
         # regenerated, only a unique mode with these characteristics is safe.
-        candidates = [m for m in o.modes if m.matches(s.mode) and m.preferred == s.mode.preferred]
-        if len(candidates) > 1 and (s.mode.id != o.mode.id or not any(m.id == s.mode.id for m in candidates)):
+        candidates = [m for m in o.modes if m.same_spec(s.mode)]
+        if len(candidates) > 1 and (s.mode.id != o.mode.id or not has_compatible_mode_id(candidates, s.mode.id, s.mode)):
             return False
         if (s.position != o.position or s.rotation != o.rotation
-                or s.priority != o.priority or abs(s.scale - o.scale) > .0001
+                or s.priority != o.priority or not same_value('scale', s.scale, o.scale)
                 or (ids.get(o.mirror) if o.mirror else '') != s.mirror_key):
             return False
         for f in fields(OutputSettings):
@@ -40,6 +47,11 @@ def matches_profile(profile: Profile, outputs: list[Output]) -> bool:
     return True
 
 
-def find_matching_profile(profiles: list[Profile], outputs: list[Output]) -> Profile | None:
-    """Return the first matching profile in repository order, else None."""
-    return next((p for p in profiles if matches_profile(p, outputs)), None)
+def find_matching_profile(profiles: list[Profile], outputs: list[Output],
+                          *, preferred_id: str | None = None) -> Profile | None:
+    """Prefer the last explicitly applied matching profile, then saved order."""
+    if preferred_id is not None:
+        preferred = next((p for p in profiles if p.id == preferred_id), None)
+        if preferred is not None and matches_profile(preferred, outputs):
+            return preferred
+    return next((p for p in profiles if p.id != preferred_id and matches_profile(p, outputs)), None)

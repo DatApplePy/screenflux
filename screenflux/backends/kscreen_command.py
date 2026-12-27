@@ -7,9 +7,11 @@ from pathlib import Path
 
 from ..errors import DisplayError
 from ..models import DisplayMode, Output, OutputSettings, Profile
-from ..models.comparison import HDR_ONLY, PERCENT, same_value, relevant_property
+from ..models.comparison import PERCENT, same_value, relevant_property, supports_property
+from ..models.display_constraints import BOOLEAN_PROPERTIES, PROPERTY_CHOICES, INTEGER_BOUNDS, ROTATIONS
+from ..models.mode_selection import has_compatible_mode_id, resolve_mode
+from ..models.display_state import DisplayAction, activation_plan, require_topology
 
-ROTATIONS = {1: 'none', 2: 'left', 4: 'inverted', 8: 'right', 16: 'flipped', 32: 'flipped90', 64: 'flipped180', 128: 'flipped270'}
 COMMANDS = {
     'overscan': 'overscan', 'vrr_policy': 'vrrpolicy', 'rgb_range': 'rgbrange',
     'hdr': 'hdr', 'wcg': 'wcg', 'icc_profile': 'iccprofile',
@@ -21,33 +23,13 @@ COMMANDS = {
     'hdr_color_profile_source': 'hdrColorProfileSource', 'max_brightness_override': 'maxBrightnessOverride',
     'max_average_brightness_override': 'maxAverageBrightnessOverride', 'min_brightness_override': 'minBrightnessOverride',
 }
-BOOL = {'hdr', 'wcg', 'auto_brightness', 'ddc_ci_allowed'}
-CHOICES = {
-    'vrr_policy': {'never', 'always', 'automatic'}, 'rgb_range': {'automatic', 'full', 'limited'},
-    'color_profile_source': {'sRGB', 'ICC', 'EDID'}, 'hdr_color_profile_source': {'ICC', 'EDID'},
-    'color_power_preference': {'preferEfficiency', 'preferAccuracy'}, 'edr_policy': {'never', 'always'},
-    'auto_rotate_policy': {'never', 'inTabletMode', 'always'},
-}
-
-
-def resolve_mode(wanted: DisplayMode, output: Output) -> DisplayMode:
-    """Resolve stable mode characteristics, using the runtime ID only if still compatible."""
-    matches = [m for m in output.modes if m.matches(wanted)]
-    preferred = [m for m in matches if m.preferred == wanted.preferred]
-    candidates = preferred or matches
-    same_id = next((m for m in candidates if m.id == wanted.id), None)
-    if same_id is not None:
-        return same_id
-    if len(candidates) == 1:
-        return candidates[0]
-    raise DisplayError(f'{output.name}: mode {wanted.label} is unavailable or ambiguous. Recapture the profile.')
 
 
 def _encode(name: str, value, output: Output):
     def invalid():
         raise DisplayError(f'{output.name}: invalid {name}: {value!r}')
 
-    if name in BOOL:
+    if name in BOOLEAN_PROPERTIES:
         if type(value) is not bool:
             invalid()
         return ('allow' if value else 'disallow') if name == 'ddc_ci_allowed' else ('enable' if value else 'disable')
@@ -55,8 +37,8 @@ def _encode(name: str, value, output: Output):
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
             invalid()
         return round(value * 100)
-    if name in CHOICES:
-        if not isinstance(value, str) or value not in CHOICES[name]:
+    if name in PROPERTY_CHOICES:
+        if not isinstance(value, str) or value not in PROPERTY_CHOICES[name]:
             invalid()
         return value
     if name in ('icc_profile', 'hdr_icc_profile'):
@@ -80,8 +62,7 @@ def _encode(name: str, value, output: Output):
         if type(value) is not int or value < 0:
             invalid()
         return 'disable' if value == 0 else value
-    bounds = {'overscan': (0, 100), 'abm_level': (0, 4), 'sdr_brightness': (50, 10000)}
-    if name not in bounds or type(value) is not int or not bounds[name][0] <= value <= bounds[name][1]:
+    if name not in INTEGER_BOUNDS or type(value) is not int or not INTEGER_BOUNDS[name][0] <= value <= INTEGER_BOUNDS[name][1]:
         invalid()
     return value
 
@@ -90,10 +71,7 @@ def build_command(profile: Profile, current: list[Output]) -> list[str]:
     connected = {o.key: o for o in current if o.connected}
     desired = {s.key: s for s in profile.settings}
     active = [s for s in profile.settings if s.enabled]
-    if not active or any(s.key not in connected for s in active):
-        raise DisplayError('A required display is missing, or no display would remain enabled.')
-    if set(connected) - set(desired) or len(desired) != len(profile.settings):
-        raise DisplayError('Connected displays changed or duplicate profile output.')
+    actions = activation_plan(profile, current)
     command = ['kscreen-doctor']
 
     def add(o, prop, value=None):
@@ -104,10 +82,12 @@ def build_command(profile: Profile, current: list[Output]) -> list[str]:
     ids = {o.runtime_id: o.key for o in connected.values() if o.runtime_id}
     for s in active:
         o = connected[s.key]
-        if not o.enabled:
+        if actions[s.key] == DisplayAction.ENABLE:
             add(o, 'enable')
     for o in connected.values():
-        if o.mirror and ids.get(o.mirror) != desired[o.key].mirror_key:
+        setting = desired.get(o.key)
+        if o.mirror and (actions[o.key] == DisplayAction.DISABLE or
+                         (setting is not None and setting.enabled and ids.get(o.mirror) != setting.mirror_key)):
             add(o, 'mirror', 'none')
     for s in active:
         o = connected[s.key]
@@ -131,16 +111,12 @@ def build_command(profile: Profile, current: list[Output]) -> list[str]:
             raise DisplayError(f'{o.name}: custom modes changed; restore them in KDE first.')
         for name in COMMANDS:
             value = getattr(s.properties, name)
-            if value is None:
+            if not relevant_property(name, s.properties):
                 continue
             old = getattr(o.settings, name)
-            if name == 'brightness' and s.properties.auto_brightness is True:
-                continue  # automatic brightness is controlled by KDE, not the snapshot
             if old is not None and same_value(name, value, old):
                 continue
-            if name in HDR_ONLY and s.properties.hdr is not True:
-                continue
-            if name not in o.capabilities.supported and not (name in HDR_ONLY and o.settings.hdr is not None and s.properties.hdr is True):
+            if not supports_property(name, s.properties, o):
                 raise DisplayError(f'{o.name}: {name} is no longer available.')
             add(o, COMMANDS[name], _encode(name, value, o))
     for s in active:
@@ -153,23 +129,23 @@ def build_command(profile: Profile, current: list[Output]) -> list[str]:
             if ids.get(o.mirror) != s.mirror_key or not o.enabled:
                 add(o, 'mirror', source.name)
     for o in connected.values():
-        if o.enabled and not desired[o.key].enabled:
+        if actions[o.key] == DisplayAction.DISABLE:
             add(o, 'disable')
     # Only change the priority order when necessary. Insertion in ascending target
     # order avoids repeatedly displacing already-positioned higher-priority outputs.
-    if any(not connected[s.key].enabled or connected[s.key].priority != s.priority for s in active) or any(o.enabled and not desired[o.key].enabled for o in connected.values()):
+    if (any(connected[s.key].priority != s.priority for s in active)
+            or any(action in (DisplayAction.ENABLE, DisplayAction.DISABLE) for action in actions.values())):
         for s in sorted(active, key=lambda x: x.priority):
             if s.priority > 0:
                 add(connected[s.key], 'priority', s.priority)
     return command
 
 
-def verify_profile(profile: Profile, actual: list[Output], expected_modes: dict[str, DisplayMode]) -> None:
+def verify_profile(profile: Profile, actual: list[Output], expected_modes: dict[str, DisplayMode],
+                   *, expected_connected: set[str] | None = None) -> None:
     by_key = {o.key: o for o in actual if o.connected}
-    wanted = {s.key for s in profile.settings if s.enabled}
-    if set(by_key) - {s.key for s in profile.settings}:
-        raise DisplayError("Display topology changed during application.")
-    if wanted != {o.key for o in by_key.values() if o.enabled}:
+    require_topology(actual, expected_connected)
+    if any(action != DisplayAction.NO_OP for action in activation_plan(profile, actual).values()):
         raise DisplayError('KScreen did not activate the requested set of displays.')
     ids = {o.runtime_id: o.key for o in by_key.values() if o.runtime_id}
     errors = []
@@ -178,14 +154,14 @@ def verify_profile(profile: Profile, actual: list[Output], expected_modes: dict[
             continue
         o = by_key[s.key]
         expected = expected_modes[s.key]
-        if o.mode is None or not o.mode.matches(expected) or o.mode.preferred != expected.preferred:
+        if o.mode is None or not o.mode.same_spec(expected):
             errors.append(f'{o.name}: mode')
         # IDs can be regenerated after a modeset; compare IDs only if the expected
         # ID still identifies the same mode in the new list.
-        elif any(m.id == expected.id and m.matches(expected) and m.preferred == expected.preferred for m in o.modes) and o.mode.id != expected.id:
+        elif has_compatible_mode_id(o.modes, expected.id, expected) and o.mode.id != expected.id:
             errors.append(f'{o.name}: mode ID')
         for name in ('position', 'scale', 'rotation', 'priority'):
-            if getattr(s, name) != getattr(o, name) and not (name == 'scale' and abs(s.scale - o.scale) <= .0001):
+            if not same_value(name, getattr(s, name), getattr(o, name)):
                 errors.append(f'{o.name}: {name}')
         if (ids.get(o.mirror) if o.mirror else '') != s.mirror_key:
             errors.append(f'{o.name}: mirror')

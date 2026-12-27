@@ -21,5 +21,9 @@ class DisplayMode:
     def matches(self, other: 'DisplayMode', tolerance: float = 0.0001) -> bool:
         return (self.width, self.height) == (other.width, other.height) and abs(self.refresh_rate - other.refresh_rate) <= tolerance
 
+    def same_spec(self, other: 'DisplayMode') -> bool:
+        """Physical mode and preferred flag, ignoring regenerated runtime IDs."""
+        return self.matches(other) and self.preferred == other.preferred
+
     def __str__(self):
         return self.label

@@ -1,26 +1,40 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
+from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QListWidget,
+    QMenu,
     QMessageBox,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..core.profile_manager import ProfileManager
+from ..core.switch_transaction import RollbackError, SwitchResult, commit_switch
 from ..errors import DisplayError
 from ..models import Output, Profile, ProfileType
 from ..repositories.profile_repository import ProfileRepository
-from ..services.display_service import DisplayChange, DisplayService
+from ..services.display_service import DisplayService
 from ..services.profile_service import can_apply
 from .confirm import Confirm
+from .dialogs.icon_picker import IconPickerDialog
+from .dialogs.profile_rename import ProfileRenameDialog
+from .dialogs.profile_import import ProfileImportDialog
 from .display_configurator import DisplayConfiguratorLauncher
+from .panels.profile_diff import ProfileDiffPanel
+from .panels.properties import PropertiesPanel
 from .preview import Preview
+from .profiles import ProfileListView
 
 
 class Window(QDialog):
@@ -38,7 +52,7 @@ class Window(QDialog):
             self.launcher.completed.connect(self._configurator_finished)
 
         self.setWindowTitle("ScreenFlux")
-        self.resize(760, 470)
+        self.resize(1050, 600)
         config_error = self._load_profiles()
         self._build_ui()
         self._connect_shortcuts()
@@ -80,7 +94,8 @@ class Window(QDialog):
         self.config_button = QPushButton("Display Configuration")
         self.config_button.setToolTip(
             "Open KDE Display Configuration to modify Current. Apply your changes and "
-            "close the configurator, then use Save Current to create a profile."
+            "close the configurator, then use Save Current to create a profile or "
+            "Update from Current in a saved profile's menu."
         )
         self.config_button.clicked.connect(self.open_configurator)
         self.config_button.setEnabled(self.launcher is not None)
@@ -93,26 +108,42 @@ class Window(QDialog):
         left = QVBoxLayout()
         body.addLayout(left, 1)
         left.addWidget(QLabel("Profiles"))
-        self.list = QListWidget()
-        self.list.currentRowChanged.connect(self.selection_changed)
-        self.list.itemActivated.connect(lambda _: self.apply())
+        self.list = ProfileListView(self)
+        self.list.selectionModel().currentChanged.connect(self._profile_selection_changed)
+        self.list.doubleClicked.connect(lambda _: self.apply())
+        self.list.apply_requested.connect(self.apply)
+        self.list.menu_requested.connect(self.open_profile_menu)
+        self.list.reorder_requested.connect(self.reorder_profiles)
         left.addWidget(self.list, 1)
         buttons = QHBoxLayout()
         left.addLayout(buttons)
         self.save_button = QPushButton("Save Current")
         self.save_button.clicked.connect(self.save_current)
         buttons.addWidget(self.save_button)
-        self.delete = QPushButton("Delete profile")
-        self.delete.clicked.connect(self.delete_current)
-        buttons.addWidget(self.delete)
+        self.import_button = QPushButton("Import profile…")
+        self.import_button.setToolTip("Import a saved profile from a ScreenFlux JSON file without applying it.")
+        self.import_button.clicked.connect(self.import_profile)
+        self.import_button.setEnabled(self.storage_available)
+        buttons.addWidget(self.import_button)
 
         right = QVBoxLayout()
-        body.addLayout(right, 1)
+        body.addLayout(right, 2)
+        self.tabs = QTabWidget()
+        layout_panel = QWidget()
+        preview_layout = QVBoxLayout(layout_panel)
+        preview_layout.setContentsMargins(0, 4, 0, 0)
         self.preview = Preview()
-        right.addWidget(self.preview, 1)
+        preview_layout.addWidget(self.preview, 1)
         self.detail = QLabel()
         self.detail.setWordWrap(True)
-        right.addWidget(self.detail)
+        preview_layout.addWidget(self.detail)
+        self.properties_panel = PropertiesPanel()
+        self.diff_panel = ProfileDiffPanel()
+        self.tabs.addTab(layout_panel, "Layout")
+        self.tabs.addTab(self.properties_panel, "Properties")
+        self.tabs.addTab(self.diff_panel, "Diff")
+        self.tabs.currentChanged.connect(self._profile_selection_changed)
+        right.addWidget(self.tabs, 1)
 
     def _build_footer(self, root: QVBoxLayout) -> None:
         self.status = QLabel()
@@ -155,43 +186,61 @@ class Window(QDialog):
         except DisplayError as exc:
             self.outputs = []
             self.current = None
-            self.rebuild()
+            self._render_profiles(None)
             self.status.setText(str(exc))
             self.save_button.setEnabled(False)
             return False
 
-        self.rebuild()
+        self._render_profiles(state.active)
         self.save_button.setEnabled(self.storage_available)
         count = sum(o.enabled for o in self.outputs)
         self.status.setText(
             f"{len(self.outputs)} connected displays · {count} currently active"
             if self.storage_available else "Profile storage unavailable; existing file is protected."
         )
+        if self.manager.state_warning:
+            self.status.setText(f"{self.status.text()} · {self.manager.state_warning}")
         return True
 
-    def visible_profiles(self) -> list[Profile]:
-        return ([self.current] if self.current else []) + self.profiles
-
     def rebuild(self) -> None:
-        self.list.clear()
-        for i, profile in enumerate(self.visible_profiles()):
-            self.list.addItem(f"{i + 1}. {profile.name}" if i < 9 else profile.name)
-        if self.list.count():
-            self.list.setCurrentRow(0)
+        self._render_profiles(self.manager.matching_profile(self.outputs))
+
+    def _render_profiles(self, active: Profile | None) -> None:
+        selected = self.selected()
+        model = self.list.profile_model
+        with QSignalBlocker(self.list.selectionModel()):
+            model.set_profiles(self.current, self.profiles, active.id if active else None,
+                               editable=self.storage_available)
+            index = model.index_for_id(selected.id if selected else None)
+            if not index.isValid():
+                index = model.index(0, 0)
+            self.list.setCurrentIndex(index)
         self.selection_changed()
 
     def select_number(self, n: int) -> None:
-        if n <= self.list.count():
-            self.list.setCurrentRow(n - 1)
+        index = self.list.profile_model.index(n - 1, 0)
+        if index.isValid():
+            self.list.setCurrentIndex(index)
 
     def selected(self) -> Profile | None:
-        row = self.list.currentRow()
-        profiles = self.visible_profiles()
-        return profiles[row] if 0 <= row < len(profiles) else None
+        return self.list.profile_model.profile_at(self.list.currentIndex())
+
+    def _profile_selection_changed(self, *_):
+        profile = self.selected()
+        if (self.tabs.currentWidget() is self.diff_panel and profile is not None
+                and profile.kind == ProfileType.CUSTOM and not self.configurator_busy):
+            # Opening Diff or choosing another profile on that tab starts a
+            # fresh read. rebuild() refreshes the panels directly, so no loop.
+            self.refresh()
+        else:
+            self.selection_changed()
 
     def selection_changed(self) -> None:
         profile = self.selected()
         self.preview.set_profile(self.outputs, profile)
+        connected = {o.key for o in self.outputs if o.connected} if self.current is not None else None
+        self.properties_panel.set_profile(profile, connected)
+        self.diff_panel.set_profiles(self.current, profile, self.outputs)
         active = [s for s in profile.settings if s.enabled] if profile else []
         names = {s.key: s.name for s in active}
         self.detail.setText(
@@ -204,17 +253,10 @@ class Window(QDialog):
             )
         )
         self.apply_button.setEnabled(can_apply(profile, self.outputs))
-        self.delete.setEnabled(
-            self.storage_available and profile is not None and profile.kind == ProfileType.CUSTOM
-        )
 
     def save_current(self) -> None:
-        if self.configurator_busy or not self.storage_available or not self.refresh():
+        if self.configurator_busy or not self.storage_available:
             return
-        snapshot = self.current
-        self._save_snapshot(snapshot)
-
-    def _save_snapshot(self, snapshot: Profile) -> None:
         try:
             name, ok = QInputDialog.getText(self, "Save profile", "Profile name:")
             name = name.strip()
@@ -223,75 +265,216 @@ class Window(QDialog):
             if name.casefold() == "current":
                 QMessageBox.warning(self, "Reserved name", "Current is reserved.")
                 return
-            overwrite = any(p.name == name for p in self.profiles)
-            if overwrite and (
-                QMessageBox.question(self, "Replace profile?", f"Replace {name}?")
-                != QMessageBox.StandardButton.Yes
-            ):
+            if not self.refresh():
                 return
-            self.manager.save_snapshot(snapshot, name, overwrite=overwrite)
+            created = self.manager.create_profile(self.current, name)
             self.rebuild()
-            self.list.setCurrentRow(self.list.count() - 1)
+            self.list.setCurrentIndex(self.list.profile_model.index_for_id(created.id))
         except (DisplayError, OSError, ValueError, TypeError, KeyError) as exc:
             QMessageBox.warning(self, "Unable to save", str(exc))
 
-    def delete_current(self) -> None:
-        selected = self.selected()
-        if self.configurator_busy or not self.storage_available or selected is None or selected.kind != ProfileType.CUSTOM:
+    def _editable_profile(self, profile_id: str) -> Profile | None:
+        if self.configurator_busy or not self.storage_available:
+            return None
+        return next((p for p in self.profiles if p.id == profile_id and p.kind == ProfileType.CUSTOM), None)
+
+    def open_profile_menu(self, profile_id: str, position) -> None:
+        if self._editable_profile(profile_id) is None:
             return
-        i = self.profiles.index(selected)
-        if 0 <= i < len(self.profiles):
-            question = f"Delete {self.profiles[i].name}?"
-            if (
-                QMessageBox.question(self, "Delete profile?", question)
-                == QMessageBox.StandardButton.Yes
-            ):
-                try:
-                    self.manager.delete(selected)
-                except (OSError, ValueError, TypeError, KeyError) as exc:
-                    QMessageBox.warning(self, "Could not delete profile", str(exc))
+        menu = QMenu(self)
+        for label, handler in (
+            ("Rename…", self.rename_profile),
+            ("Update from Current…", self.update_profile),
+            ("Change icon…", self.change_profile_icon),
+            ("Edit description…", self.edit_profile_description),
+        ):
+            action = menu.addAction(label)
+            action.triggered.connect(lambda checked=False, callback=handler: callback(profile_id))
+        menu.addAction("Export…", lambda: self.export_profile(profile_id))
+        menu.addSeparator()
+        menu.addAction("Delete profile", lambda: self.delete_profile(profile_id))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(position)
+
+    def rename_profile(self, profile_id: str) -> None:
+        profile = self._editable_profile(profile_id)
+        if profile is None:
+            return
+        dialog = ProfileRenameDialog(profile.name,
+                                     lambda name: self.manager.validate_name(name, excluding=profile_id), self)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            profile = self._editable_profile(profile_id)
+            if profile is None or dialog.validated_name == profile.name:
+                return
+            self.manager.rename_profile(profile_id, dialog.validated_name)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not rename profile", str(exc))
+            return
+        finally:
+            dialog.deleteLater()
+        self.rebuild()
+
+    def update_profile(self, profile_id: str) -> None:
+        profile = self._editable_profile(profile_id)
+        if profile is None:
+            return
+        answer = QMessageBox.question(
+            self, "Update profile?",
+            f"Replace the saved display configuration of {profile.name} with Current?\n\n"
+            "The current live configuration will be captured after confirmation. "
+            "Your displays, profile name, icon, description and list position will not be changed.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes or self._editable_profile(profile_id) is None:
+            return
+        try:
+            self.manager.update_profile(profile_id)
+        except (DisplayError, OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not update profile", str(exc))
+            return
+        # Refresh the live snapshot and active marker independently of the
+        # newly stored configuration. The Core captured fresh state itself.
+        self.refresh()
+
+    def change_profile_icon(self, profile_id: str) -> None:
+        profile = self._editable_profile(profile_id)
+        if profile is None:
+            return
+        dialog = IconPickerDialog(profile.name, profile.icon, self)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            profile = self._editable_profile(profile_id)
+            if profile is None or dialog.selected_icon == profile.icon:
+                return
+            self.manager.update_metadata(profile_id, icon=dialog.selected_icon, description=profile.description)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not change profile icon", str(exc))
+            return
+        finally:
+            dialog.deleteLater()
+        self.rebuild()
+
+    def edit_profile_description(self, profile_id: str) -> None:
+        profile = self._editable_profile(profile_id)
+        if profile is None:
+            return
+        text, ok = QInputDialog.getMultiLineText(self, "Edit description", "Description (optional):",
+                                                profile.description or "")
+        if not ok:
+            return
+        description = text.strip() or None
+        profile = self._editable_profile(profile_id)
+        if profile is None or description == profile.description:
+            return
+        try:
+            self.manager.update_metadata(profile_id, icon=profile.icon, description=description)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not edit profile description", str(exc))
+            return
+        self.rebuild()
+
+    def import_profile(self) -> None:
+        if self.configurator_busy or not self.storage_available:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import profile", "", "ScreenFlux profiles (*.json);;All files (*)")
+        if not path:
+            return
+        try:
+            profile = self.manager.read_import(Path(path))
+            dialog = ProfileImportDialog(profile, self.manager.validate_name,
+                                         as_copy=self.manager.has_profile_id(profile.id), parent=self)
+            try:
+                if dialog.exec() != QDialog.DialogCode.Accepted:
                     return
-                self.rebuild()
+                if self.configurator_busy or not self.storage_available:
+                    return
+                imported = self.manager.import_profile(profile, dialog.validated_name, as_copy=dialog.as_copy)
+            finally:
+                dialog.deleteLater()
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not import profile", str(exc))
+            return
+        self.rebuild()
+        self.list.setCurrentIndex(self.list.profile_model.index_for_id(imported.id))
+        self.status.setText("Profile imported. Displays unchanged.")
+
+    def export_profile(self, profile_id: str) -> None:
+        profile = self._editable_profile(profile_id)
+        if profile is None:
+            return
+        filename = re.sub(r'[^\w.-]+', '_', profile.name).strip('._') or 'profile'
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export profile", f"{filename}.screenflux.json", "ScreenFlux profiles (*.json)",
+            options=QFileDialog.Option.DontConfirmOverwrite)
+        if not path:
+            return
+        destination = Path(path)
+        if not destination.suffix:
+            destination = destination.with_suffix('.json')
+        overwrite = destination.exists() or destination.is_symlink()
+        if overwrite and QMessageBox.question(
+                self, "Replace file?", "The selected export file already exists. Replace it?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        if self._editable_profile(profile_id) is None:
+            return
+        try:
+            self.manager.export_profile(profile_id, destination, overwrite=overwrite)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not export profile", str(exc))
+            return
+        self.status.setText("Profile exported. Displays unchanged.")
+
+    def delete_profile(self, profile_id: str) -> None:
+        profile = self._editable_profile(profile_id)
+        if profile is None:
+            return
+        if QMessageBox.question(self, "Delete profile?", f"Delete {profile.name}?") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.manager.delete(profile_id)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not delete profile", str(exc))
+            return
+        self.rebuild()
+        if self.manager.state_warning:
+            QMessageBox.warning(self, "Application state", self.manager.state_warning)
+
+    def reorder_profiles(self, ordered_ids: list[str]) -> None:
+        if self.configurator_busy or not self.storage_available:
+            return
+        try:
+            self.manager.reorder_profiles(ordered_ids)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            QMessageBox.warning(self, "Could not reorder profiles", str(exc))
+            return
+        self.rebuild()
 
     def apply(self) -> None:
         profile = self.selected()
         if self.configurator_busy or not can_apply(profile, self.outputs):
             return
         try:
-            change = self.manager.prepare(profile)
-        except DisplayError as exc:
-            QMessageBox.warning(self, "Cannot capture current configuration", str(exc))
-            return
-        try:
-            self.manager.apply(change)
-        except DisplayError as exc:
-            self.restore(change, str(exc))
+            result = commit_switch(self.manager, profile, None,
+                                   lambda: Confirm(self).exec() == QDialog.DialogCode.Accepted)
+        except RollbackError as exc:
+            QMessageBox.critical(self, "Restore failed", str(exc))
             self.refresh()
             return
-        confirmation = Confirm(self)
-        if confirmation.exec() == QDialog.DialogCode.Accepted:
+        except DisplayError as exc:
+            QMessageBox.warning(self, "Profile failed", str(exc))
+            self.refresh()
+            return
+        self.refresh()
+        if result is not SwitchResult.REVERTED:
+            if self.manager.state_warning:
+                QMessageBox.warning(self, "Application state", self.manager.state_warning)
             self.accept()
-        else:
-            self.restore(change)
-            self.refresh()
-
-    def restore(self, change: DisplayChange, reason: str = "") -> None:
-        try:
-            self.manager.rollback(change)
-        except DisplayError as exc:
-            QMessageBox.critical(
-                self,
-                "Restore failed",
-                f"{reason}\nCould not restore the previous display configuration: {exc}"
-                "\nUse KDE Display Configuration to recover.",
-            )
-        else:
-            if reason:
-                QMessageBox.warning(
-                    self,
-                    "Profile failed",
-                    f"{reason}\nPrevious configuration restored.",
-                )
 
     def open_configurator(self) -> None:
         if self.configurator_busy or self.launcher is None:

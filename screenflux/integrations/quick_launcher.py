@@ -42,6 +42,10 @@ def _demo_profiles(manager: ProfileManager) -> None:
     for index, s in enumerate(all_displays.settings, 1):
         s.enabled = True
         s.priority = index
+    general.icon = 'computer'
+    gaming.icon = 'input-gaming'
+    tv.icon = 'video-television'
+    all_displays.icon = 'preferences-desktop-display'
     manager.profiles = [general, gaming, tv, all_displays]
 
 
@@ -95,6 +99,8 @@ def run_quick_switch(*, demo: bool = False) -> int:
                 _demo_profiles(manager)
             else:
                 manager.load()
+                if manager.state_warning:
+                    log(manager.state_warning)
             state = manager.refresh()
             selection = QuickSelection(state, manager.profiles)
         except (DisplayError, OSError, ValueError, TypeError, KeyError) as exc:
@@ -123,6 +129,9 @@ def run_quick_switch(*, demo: bool = False) -> int:
 
                 result = commit_switch(manager, target, selection.original, confirm)
                 log(f'profile={target.name}; result={result.name}')
+                if manager.state_warning:
+                    log(manager.state_warning)
+                    QMessageBox.warning(None, 'ScreenFlux application state', manager.state_warning)
             except DisplayError as exc:
                 log(f'Profile switch failed: {exc}')
                 QMessageBox.warning(None, 'ScreenFlux Quick Switcher', str(exc))

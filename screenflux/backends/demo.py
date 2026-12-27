@@ -4,7 +4,9 @@ from dataclasses import fields, replace
 
 from ..models import DisplayMode, Output, OutputCapabilities, OutputSettings, Profile
 from ..services.preview_geometry import logical_size
-from .kscreen_command import build_command, resolve_mode
+from ..models.display_state import DisplayAction, activation_plan, require_topology
+from ..models.mode_selection import resolve_mode
+from .kscreen_command import build_command
 
 
 class DemoBackend:
@@ -33,18 +35,22 @@ class DemoBackend:
     def outputs(self) -> list[Output]:
         return self.items
 
-    def apply(self, profile: Profile) -> None:
+    def apply(self, profile: Profile, *, expected_connected: set[str] | None = None) -> None:
+        require_topology(self.items, expected_connected)
         build_command(profile, self.items)
+        actions = activation_plan(profile, self.items)
         ids = {o.key: o.runtime_id for o in self.items}
         by_key = {s.key: s for s in profile.settings}
         for output in self.items:
-            if output.key not in by_key:
+            if not output.connected:
                 continue
-            setting = by_key[output.key]
-            output.enabled = setting.enabled
-            if not setting.enabled:
+            if actions[output.key] == DisplayAction.DISABLE:
+                output.enabled = False
                 output.mirror = 0
+            setting = by_key.get(output.key)
+            if setting is None or not setting.enabled:
                 continue
+            output.enabled = True
             output.position, output.priority = setting.position, setting.priority
             output.mode = resolve_mode(setting.mode, output)
             output.scale, output.rotation = setting.scale, setting.rotation

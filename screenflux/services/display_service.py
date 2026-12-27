@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from ..backends.base import Backend
 from ..errors import DisplayError
 from ..models import Output, Profile
+from ..models.display_state import connected_keys
 from .profile_service import capture
 
 
@@ -31,11 +32,13 @@ class DisplayService:
     def snapshot(self, name: str) -> Profile:
         return capture(name, self.backend.outputs())
 
-    def prepare(self, target: Profile) -> DisplayChange:
-        return DisplayChange(self.snapshot('Previous configuration'), target)
-
     def apply(self, change: DisplayChange) -> None:
-        self.backend.apply(change.target)
+        self.backend.apply(change.target, expected_connected={s.key for s in change.previous.settings})
 
     def rollback(self, change: DisplayChange) -> None:
-        self.backend.apply(change.previous)
+        # A rollback is an exact snapshot restore, not an instruction to
+        # disable displays newly attached during the transaction.
+        connected = connected_keys(self.backend.outputs())
+        if connected - {s.key for s in change.previous.settings}:
+            raise DisplayError('Display topology changed; refusing to disable newly connected displays during rollback.')
+        self.backend.apply(change.previous, expected_connected=connected)

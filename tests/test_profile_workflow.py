@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from screenflux.backends.demo import DemoBackend
 from screenflux.backends.kscreen_command import build_command
 from screenflux.gui.display_configurator import DisplayConfiguratorLauncher
+from screenflux.gui.profiles import ProfileRole
 from screenflux.gui.window import Window
 from screenflux.models import ProfileType
 from screenflux.repositories.profile_repository import ProfileRepository
@@ -67,7 +68,7 @@ class TestProfileWorkflow(unittest.TestCase):
             self.launcher.completed.emit(True, '')
         prompt.assert_not_called()
         self.assertTrue(self.window.isEnabled())
-        self.assertEqual(self.window.list.count(), 1)
+        self.assertEqual(self.window.list.model().rowCount(), 1)
 
     def test_launch_failure(self):
         self.window.open_configurator()
@@ -78,16 +79,14 @@ class TestProfileWorkflow(unittest.TestCase):
 
     def test_delete_custom_only(self):
         w = self.window
-        for n in range(1):
-            w.list.setCurrentRow(n)
-            self.assertFalse(w.delete.isEnabled())
-            w.delete_current()
+        self.assertFalse(w.list.currentIndex().data(ProfileRole.MANAGEABLE))
+        w.delete_profile(None)
         with patch('screenflux.gui.window.QInputDialog.getText', return_value=('General', True)):
             w.save_current()
-        self.assertTrue(w.delete.isEnabled())
+        self.assertTrue(w.list.currentIndex().data(ProfileRole.MANAGEABLE))
         with patch('screenflux.gui.window.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
-            w.delete_current()
-        self.assertEqual(w.list.count(), 1)
+            w.delete_profile(w.selected().id)
+        self.assertEqual(w.list.model().rowCount(), 1)
 
     def test_demo_cannot_launch_real_configurator(self):
         w = Window(DisplayService(self.backend), ProfileRepository(None), demo=True)

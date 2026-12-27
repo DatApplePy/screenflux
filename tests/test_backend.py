@@ -4,11 +4,13 @@ import tempfile
 from pathlib import Path
 import unittest
 from dataclasses import replace
+from copy import deepcopy
 from unittest.mock import patch
 
 from screenflux.backends.demo import DemoBackend
 from screenflux.backends.kscreen import KScreenBackend
-from screenflux.backends.kscreen_command import build_command, resolve_mode, verify_profile
+from screenflux.backends.kscreen_command import build_command, verify_profile
+from screenflux.models.mode_selection import resolve_mode
 from screenflux.backends.kscreen_parser import parse_outputs, parse_json, merge_outputs
 from screenflux.errors import DisplayError
 from screenflux.models import Profile
@@ -184,9 +186,58 @@ class TestBackend(unittest.TestCase):
         with self.assertRaises(DisplayError):
             build_command(capture('Desk', self.outputs), self.outputs[:-1])
 
-    def test_unknown_display(self):
-        with self.assertRaises(DisplayError):
-            build_command(capture('Desk', self.outputs[1:]), self.outputs)
+    def test_omitted_inactive_display_is_noop(self):
+        profile = capture('Desk', self.outputs[1:])
+        self.assertEqual(build_command(profile, self.outputs), ['kscreen-doctor'])
+        modes = {s.key: s.mode for s in profile.settings if s.enabled}
+        verify_profile(profile, self.outputs, modes)
+
+    def test_omitted_active_display_is_disabled_and_priorities_restored(self):
+        profile = capture('Desk', self.outputs[1:])
+        tv = self.outputs[0]
+        tv.enabled = True
+        tv.mirror = self.outputs[2].runtime_id
+        command = build_command(profile, self.outputs)
+        self.assertLess(command.index('output.HDMI-A-1.mirror.none'), command.index('output.HDMI-A-1.disable'))
+        self.assertLess(command.index('output.HDMI-A-1.disable'), command.index('output.DP-1.priority.1'))
+        self.assertFalse(any(arg.startswith('output.HDMI-A-1.') and arg not in (
+            'output.HDMI-A-1.disable', 'output.HDMI-A-1.mirror.none') for arg in command))
+        modes = {s.key: s.mode for s in profile.settings if s.enabled}
+        with self.assertRaisesRegex(DisplayError, 'requested set'):
+            verify_profile(profile, self.outputs, modes)
+        after = deepcopy(self.outputs)
+        after[0].enabled = False
+        after[0].mirror = 0
+        backend = KScreenBackend()
+        with patch.object(backend, 'outputs', side_effect=[self.outputs, after]), patch.object(backend, '_run') as run:
+            backend.apply(profile)
+            run.assert_called_once_with(command)
+
+    def test_required_output_enabled_before_omitted_active_outputs_disabled(self):
+        tv = self.outputs[0]
+        profile = capture('TV only', [tv])
+        profile.settings[0].enabled = True
+        profile.settings[0].priority = 1
+        command = build_command(profile, self.outputs)
+        self.assertLess(command.index('output.HDMI-A-1.enable'), command.index('output.DP-1.disable'))
+        self.assertLess(command.index('output.HDMI-A-1.enable'), command.index('output.DP-2.disable'))
+
+    def test_readback_rejects_hotplug_even_if_new_output_disabled(self):
+        before = self.outputs[1:]
+        profile = capture('Desk', before)
+        backend = KScreenBackend()
+        with patch.object(backend, 'outputs', side_effect=[before, self.outputs]), patch.object(backend, '_run') as run:
+            with self.assertRaisesRegex(DisplayError, 'topology changed'):
+                backend.apply(profile)
+            run.assert_not_called()
+
+    def test_topology_guard_rejects_new_output_before_command(self):
+        profile = capture('Desk', self.outputs[1:])
+        backend = KScreenBackend()
+        with patch.object(backend, 'outputs', return_value=self.outputs), patch.object(backend, '_run') as run:
+            with self.assertRaisesRegex(DisplayError, 'topology changed'):
+                backend.apply(profile, expected_connected={s.key for s in profile.settings})
+            run.assert_not_called()
 
     def test_roundtrip(self):
         profile = capture('Desk', self.outputs)
