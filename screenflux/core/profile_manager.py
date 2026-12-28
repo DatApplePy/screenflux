@@ -11,6 +11,7 @@ from ..models import Output, Profile, ProfileType
 from ..models.profile import normalize_profile_name
 from ..repositories.profile_repository import CONFIG, ProfileRepository
 from ..repositories.state_repository import STATE, StateRepository, state_path_for
+from ..repositories.settings_repository import SETTINGS, settings_path_for
 from ..services.display_service import DisplayChange, DisplayService
 from ..services.profile_service import can_apply, create_current_profile
 from ..services.profile_exchange import read_profile, write_profile
@@ -154,10 +155,11 @@ class ProfileManager:
         profile = self.profiles[self._index(profile_id)]
         # Also protect the real store when demo mode uses an in-memory repository.
         store = self.repository.path or CONFIG
-        for protected in (store, store.with_suffix('.tmp'), self.state_repository.path or STATE):
+        for protected in (store, store.with_suffix('.tmp'), self.state_repository.path or STATE,
+                          settings_path_for(self.repository.path) or SETTINGS):
             if (path.resolve() == protected.resolve()
                     or (path.exists() and protected.exists() and path.samefile(protected))):
-                raise ValueError('Cannot export over the active profile repository or application state.')
+                raise ValueError('Cannot export over the active profile repository, application state or user settings.')
         write_profile(path, profile, overwrite=overwrite)
 
     def reorder_profiles(self, ordered_ids: list[str]) -> None:

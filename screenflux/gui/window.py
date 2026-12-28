@@ -27,7 +27,7 @@ from ..repositories.profile_repository import ProfileRepository
 from ..repositories.settings_repository import SettingsRepository, settings_path_for
 from ..services.display_service import DisplayService
 from ..services.profile_service import can_apply
-from .confirm import Confirm
+from .confirm import confirmation_for_switch
 from .dialogs.icon_picker import IconPickerDialog
 from .dialogs.profile_rename import ProfileRenameDialog
 from .dialogs.profile_import import ProfileImportDialog
@@ -469,8 +469,8 @@ class Window(QDialog):
         if self.configurator_busy or not can_apply(profile, self.outputs):
             return
         try:
-            result = commit_switch(self.manager, profile, None,
-                                   lambda: Confirm(self).exec() == QDialog.DialogCode.Accepted)
+            confirm = confirmation_for_switch(self.settings_repository, self)
+            result = commit_switch(self.manager, profile, None, confirm)
         except RollbackError as exc:
             QMessageBox.critical(self, "Restore failed", str(exc))
             self.refresh()

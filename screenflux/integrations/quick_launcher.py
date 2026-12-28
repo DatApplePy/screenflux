@@ -6,16 +6,17 @@ from datetime import datetime
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from ..backends import DemoBackend, KScreenBackend
 from ..core.profile_manager import ProfileManager
 from ..core.quick_selection import QuickSelection
 from ..core.switch_transaction import commit_switch
 from ..errors import DisplayError
-from ..gui.confirm import Confirm
+from ..gui.confirm import confirmation_for_switch
 from ..gui.quick_switcher import QuickSwitcher
 from ..repositories.profile_repository import ProfileRepository
+from ..repositories.settings_repository import SettingsRepository, settings_path_for
 from ..services.display_service import DisplayService
 from .instance_lock import instance_lock, runtime_directory
 
@@ -108,6 +109,7 @@ def run_quick_switch(*, demo: bool = False) -> int:
             QMessageBox.warning(None, 'ScreenFlux Quick Switcher', str(exc))
             return 1
 
+        settings_repository = SettingsRepository(settings_path_for(manager.repository.path))
         window = QuickSwitcher(selection, log)
         log(f'--- new session; Qt platform={app.platformName()}; demo={demo} ---')
 
@@ -123,10 +125,7 @@ def run_quick_switch(*, demo: bool = False) -> int:
                 app.quit()
                 return
             try:
-                def confirm():
-                    dialog = Confirm(None)
-                    return dialog.exec() == QDialog.DialogCode.Accepted
-
+                confirm = confirmation_for_switch(settings_repository)
                 result = commit_switch(manager, target, selection.original, confirm)
                 log(f'profile={target.name}; result={result.name}')
                 if manager.state_warning:

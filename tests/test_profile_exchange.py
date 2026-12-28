@@ -164,6 +164,20 @@ class TestProfileExchange(unittest.TestCase):
         self.manager.export_profile(self.profile.id, self.path, overwrite=True)
         self.assertEqual(read_profile(self.path).name, 'Renamed')
 
+    def test_export_cannot_overwrite_user_settings(self):
+        from screenflux.models.settings import Settings
+        from screenflux.repositories.settings_repository import SettingsRepository
+        settings = SettingsRepository(self.root / 'settings.json')
+        settings.save(Settings())
+        raw = settings.path.read_bytes()
+        alias = self.root / 'settings-alias.json'
+        alias.symlink_to(settings.path)
+        for destination in (settings.path, alias):
+            with self.subTest(destination=destination):
+                with self.assertRaisesRegex(ValueError, 'user settings'):
+                    self.manager.export_profile(self.profile.id, destination, overwrite=True)
+        self.assertEqual(settings.path.read_bytes(), raw)
+
     def test_failed_export_cleans_temp_and_preserves_existing_file(self):
         raw = self.path.read_bytes()
         with patch('screenflux.storage.os.replace', side_effect=OSError('disk error')):

@@ -1,15 +1,25 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from math import ceil
+from time import monotonic
+
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from ..errors import DisplayError
+from ..models.settings import DEFAULT_CONFIRMATION_TIMEOUT
+from ..repositories.settings_repository import SettingsRepository
+
 
 class Confirm(QDialog):
-    def __init__(self, parent, seconds: int = 15):
+    def __init__(self, parent, seconds: int = DEFAULT_CONFIRMATION_TIMEOUT):
         super().__init__(parent)
         self.setWindowTitle("Keep display configuration?")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        self.seconds = seconds
         self.remaining = seconds
+        self._deadline: float | None = None
         layout = QVBoxLayout(self)
         self.countdown = QLabel()
         self.countdown.setWordWrap(True)
@@ -25,10 +35,17 @@ class Confirm(QDialog):
         revert.setDefault(True)
         revert.setFocus()
         self.timer = QTimer(self)
+        self.timer.setInterval(100)
         self.timer.timeout.connect(self.tick)
         self.update_text()
-        self.timer.start(1000)
         self.resize(360, 120)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._deadline = monotonic() + self.seconds
+        self.remaining = self.seconds
+        self.update_text()
+        self.timer.start()
 
     def update_text(self) -> None:
         self.countdown.setText(
@@ -36,7 +53,44 @@ class Confirm(QDialog):
         )
 
     def tick(self) -> None:
-        self.remaining -= 1
-        self.update_text()
-        if self.remaining <= 0:
+        if self._deadline is None:
+            return
+        remaining = max(0, ceil(self._deadline - monotonic()))
+        if remaining != self.remaining:
+            self.remaining = remaining
+            self.update_text()
+        if remaining == 0:
             self.reject()
+
+    def done(self, result: int) -> None:
+        # A queued Keep click must not commit after the deadline, even when
+        # the GUI event loop has not yet processed the timeout event.
+        if (result == QDialog.DialogCode.Accepted and self._deadline is not None
+                and monotonic() >= self._deadline):
+            result = QDialog.DialogCode.Rejected
+        self.timer.stop()
+        self._deadline = None
+        super().done(result)
+
+
+def confirmation_for_switch(repository: SettingsRepository, parent=None) -> Callable[[], bool] | None:
+    """Read fresh preferences and construct a lazy optional confirmation callback."""
+    try:
+        settings = repository.load().confirmation
+    except (OSError, ValueError) as exc:
+        # Never guess whether confirmation was wanted or overwrite the file.
+        raise DisplayError(
+            f'Could not read settings: {exc}\n\nNo display changes were applied. '
+            f'Check or move the settings file and try again:\n{repository.path}'
+        ) from exc
+    if not settings.enabled:
+        return None
+
+    def confirm() -> bool:
+        dialog = Confirm(parent, settings.timeout)
+        try:
+            return dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            dialog.deleteLater()
+
+    return confirm

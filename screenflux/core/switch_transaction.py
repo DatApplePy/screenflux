@@ -28,7 +28,8 @@ def _restore(manager: ProfileManager, change: DisplayChange, cause: Exception | 
 
 
 def commit_switch(manager: ProfileManager, target: Profile, original: Profile | None,
-                  confirm: Callable[[], bool]) -> SwitchResult:
+                  confirm: Callable[[], bool] | None) -> SwitchResult:
+    """Apply and verify; None skips user confirmation only, never failure recovery."""
     change = manager.prepare_switch(target, original)
     if change is None:
         # The identity may change without any physical display changes.
@@ -36,7 +37,7 @@ def commit_switch(manager: ProfileManager, target: Profile, original: Profile | 
         return SwitchResult.UNCHANGED
     try:
         manager.apply(change)
-        keep = confirm()
+        keep = confirm is None or confirm()
     except Exception as exc:
         # Application can fail after partially changing displays.
         _restore(manager, change, exc)

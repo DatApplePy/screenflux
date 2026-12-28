@@ -45,8 +45,10 @@ Prerequisites: KDE Plasma 6, `kscreen`, `kcmshell6`, and Python with Qt bindings
   selection. Returning to the starting selection performs no write. Selecting a
   different profile with an equivalent live configuration records its identity
   without a display write or confirmation dialog.
-- Confirm a changed display configuration within 15 seconds or it is rolled
-  back, just as in the Profile Manager. A detected external state change before application
+- Confirm a changed display configuration within the configured timeout (15 seconds
+  by default), or it is rolled back, just as in the Profile Manager. Confirmation
+  can be disabled in Settings; detected application failures still trigger rollback.
+  A detected external state change before application
   cancels the switch (including a changed physical topology during selection).
 - Escape (if delivered by KDE) and focus loss cancel the selection. KDE's
   Meta+Esc shortcut may instead open another application, which also cancels
@@ -93,7 +95,7 @@ regression testing; simulated unit tests cannot establish them.
 - **Layout** previews the selected snapshot's own mode, rotation, scale and position. Mirrored displays are displayed separately and labeled.
 - **Properties** shows the recorded configuration of each output of the selected snapshot, including disabled outputs. The live connection label is separate from the recorded values. Unknown values are displayed as Not recorded; captured unsupported capabilities are distinguished.
 - **Diff** compares a saved profile against a fresh Current read when opened or when another saved profile is selected. Refresh also updates the comparison. Differences are grouped by output and classified as Changed, Unavailable / unknown or Informational (e.g. recorded-only properties). Select a row to see its explanation; informational differences can be hidden. Mode comparison uses current mode characteristics rather than assuming mode IDs are persistent. This is a read-only comparison, not a guarantee of applicability; final application still validates the live configuration.
-- **Apply profile** changes the active configuration using a single KScreen command and reads it back. Confirm within 15 seconds or ScreenFlux attempts rollback. Rejection, timeout or a detected mismatch also triggers rollback.
+- **Apply profile** changes the active configuration using a single KScreen command and reads it back. If confirmation is enabled, confirm within the configured timeout (default 15 seconds) or ScreenFlux attempts rollback. Detected application failures and readback mismatches trigger rollback regardless of confirmation.
 - The demo cannot launch the real configurator. All demo changes are simulated.
 
 ## Import and export
@@ -191,8 +193,9 @@ A valid v0.4.0 schema-1 file is upgraded atomically on first load, assigning eac
 
 The adjacent `state.json` stores only `last_applied_profile_id` (a saved UUID or
 `null`). It is separate from the profile repository and never exported with a
-profile. Both frontends update it after a successful Keep or an explicitly
-selected profile whose configuration already matches the live state. Reverted,
+profile. Both frontends update it after a successful commit (Keep or automatic commit
+with confirmation disabled), or an explicitly selected profile whose
+configuration already matches the live state. Reverted,
 failed and cancelled selections do not update it. Selecting an equivalent
 profile does not perform a display write or show a confirmation countdown.
 
@@ -209,6 +212,26 @@ explicit apply. A failed state write is reported without reverting an accepted
 display configuration. The in-memory preference remains usable until exit and
 a subsequent explicit apply can retry the write. Demo mode stores the preference
 only in memory. The profile schema and exchange format are unchanged.
+
+### Settings
+
+Open **Settings** in the Profile Manager to edit user preferences. The separate
+`settings.json` file in the same configuration directory has schema version 1;
+missing files use defaults. **Save** persists changes, **Cancel** discards them,
+and **Restore Defaults** changes the draft until saved.
+
+- **Require confirmation after applying a profile** is on by default. Both
+  frontends use the saved preference and a confirmation timeout of 5–30 seconds
+  (default 15). The countdown uses elapsed monotonic time.
+- Disabling confirmation commits a successfully applied and verified change
+  immediately. Rollback on detected application/verification failures is still
+  mandatory. There is no timed rollback if the software cannot detect an
+  unusable display despite successful verification.
+- Invalid settings files are protected from overwrite. A profile switch is
+  refused until the settings are corrected or moved; a missing file restores
+  the default confirmation policy.
+- Demo settings are kept in memory and never modify the live configuration.
+  The Quick Switcher demo starts with default settings.
 
 ## Internal architecture
 
