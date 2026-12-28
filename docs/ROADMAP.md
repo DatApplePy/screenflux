@@ -184,21 +184,39 @@ keyboard workflow and on-demand process lifecycle.
   metadata to the picker; preserve a simple list and fast navigation.
 - [ ] Improve KDE palette/theme integration and test light/dark themes,
   fractional scaling, HiDPI and keyboard accessibility.
-- [ ] Add a settings UI and a separate versioned user settings store
-  (proposed: `settings.json`).
-- [ ] Provide a configurable, bounded confirmation timeout; never silently
-  disable the confirmation/rollback safety mechanism.
-- [ ] Investigate configurable popup placement (primary, active or cursor
-  display), with a reliable fallback if Wayland cannot honor placement.
+- [x] Add a separate versioned user settings store (`settings.json`), with
+  validated defaults, atomic writes and protection against invalid existing files.
+- [ ] Add a settings UI.
+- [ ] Make user confirmation optional, enabled by default, with a configurable
+  timeout of 5–30 seconds (default 15). Keep verification and automatic rollback
+  on detected application failures mandatory, independent of confirmation.
 - [ ] Improve error messages and make logging levels configurable.
+- [ ] Investigate configurable popup placement (primary, active or cursor
+  display) as the final implementation research task, with a reliable fallback
+  if Wayland cannot honor placement. Expose only verified placement options.
 
 ### Optional
 
-- [ ] User-selectable profile icons if metadata was introduced in v0.5.0.
+- [x] User-selectable profile icons (already implemented in v0.5.0).
 - [ ] Error notifications where available without a permanent background
   service.
 - [ ] Configurable visibility of incompatible profiles; they must never
   become selectable solely because they are visible.
+
+### Implementation order
+
+1. Settings model and repository.
+2. Settings UI.
+3. Configurable, optional confirmation.
+4. Quick Switcher presentation.
+5. KDE theme, HiDPI and fractional scaling.
+6. Logging and error handling.
+7. Wayland placement proof of concept.
+8. Integration tests, review and release.
+
+Future automation may extend the confirmation preference to On / Manual Only /
+Off. Until automation exists, use a boolean and avoid speculative automation
+interfaces.
 
 ### Acceptance criteria
 
@@ -208,7 +226,10 @@ keyboard workflow and on-demand process lifecycle.
   profile application or a stuck picker.
 - A valid default configuration works with no settings file.
 - User settings survive restart; invalid settings are handled explicitly
-  without overwriting profile data.
+  without overwriting settings or profile data.
+- Disabling confirmation bypasses the dialog and its timeout, but never
+  bypasses verification or rollback on a detected failure. Explain that
+  undetected visibility issues cannot trigger timed rollback without confirmation.
 - Real Wayland tests complement automated GUI tests.
 
 ## v0.7.0 — Hardware Awareness
