@@ -16,7 +16,7 @@ from screenflux.gui.confirm import Confirm, confirmation_for_switch
 from screenflux.gui.quick_switcher import QuickSwitcher
 from screenflux.gui.window import Window
 from screenflux.integrations import quick_launcher
-from screenflux.models.settings import ConfirmationSettings, Settings
+from screenflux.models.settings import ConfirmationSettings, QuickSwitcherSettings, Settings
 from screenflux.repositories.profile_repository import ProfileRepository
 from screenflux.repositories.settings_repository import SettingsRepository
 from screenflux.services.display_service import DisplayService
@@ -200,7 +200,7 @@ class TestQuickLauncherConfirmation(SwitchFixture):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def launch(self, *, demo=False):
+    def launch(self, *, demo=False, expected_exit=0, expected_preferences=None):
         # Exercise the actual launcher with a simulated selection, isolated
         # lock paths and backend. Stub socket binding (sandbox restrictions)
         # and Wayland focus; exercise the real event loop and resolution path.
@@ -222,7 +222,9 @@ class TestQuickLauncherConfirmation(SwitchFixture):
                  patch.object(quick_launcher.QLocalServer, 'listen', return_value=True), \
                  patch.object(quick_launcher.QLocalServer, 'removeServer', return_value=True), \
                  patch.object(QuickSwitcher, 'open_session', new=choose):
-                self.assertEqual(quick_launcher.run_quick_switch(demo=demo), 0)
+                self.assertEqual(quick_launcher.run_quick_switch(demo=demo), expected_exit)
+                if expected_preferences is not None:
+                    self.assertEqual(widgets[0].settings, expected_preferences)
         finally:
             # The real launcher exits its process after the Qt event loop.
             # Tests reuse an application, so destroy each one-shot widget now
@@ -235,9 +237,10 @@ class TestQuickLauncherConfirmation(SwitchFixture):
             self.app.setApplicationName(previous_name)
 
     def test_disabled_confirmation_switches_directly(self):
-        self.settings.save(Settings(confirmation=ConfirmationSettings(False, 30)))
+        prefs = QuickSwitcherSettings(False, False, True)
+        self.settings.save(Settings(confirmation=ConfirmationSettings(False, 30), quick_switcher=prefs))
         with patch.object(Confirm, 'exec') as confirm:
-            self.launch()
+            self.launch(expected_preferences=prefs)
             confirm.assert_not_called()
         self.assertEqual(self.enabled(), {'DP-1'})
 
@@ -256,7 +259,7 @@ class TestQuickLauncherConfirmation(SwitchFixture):
         self.settings.path.write_bytes(b'{broken')
         with patch.object(QMessageBox, 'warning') as warning, \
              patch.object(self.backend, 'apply') as apply:
-            self.launch()
+            self.launch(expected_exit=1)
             apply.assert_not_called()
             self.assertIn('No display changes were applied', warning.call_args.args[2])
         self.assertEqual(self.settings.path.read_bytes(), b'{broken')
@@ -268,7 +271,7 @@ class TestQuickLauncherConfirmation(SwitchFixture):
             seen.append(dialog.seconds)
             return QDialog.DialogCode.Rejected
         with patch.object(Confirm, 'exec', new=reject):
-            self.launch(demo=True)
+            self.launch(demo=True, expected_preferences=QuickSwitcherSettings())
         self.assertEqual(seen, [15])
         self.assertFalse(self.settings.load().confirmation.enabled)
         self.assertEqual(self.enabled(), {'DP-1', 'DP-2'})

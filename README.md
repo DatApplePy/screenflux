@@ -31,13 +31,18 @@ Prerequisites: KDE Plasma 6, `kscreen`, `kcmshell6`, and Python with Qt bindings
   active displays prevent a match. When multiple saved profiles match, the
   last explicitly applied matching profile takes precedence over list order.
   If no saved profile matches, Current is shown first.
-- Only saved profiles compatible with the connected display topology are listed,
-  in their saved Profile Manager order. Extra connected displays do not prevent
-  applicability: an omitted active display will be disabled when switching.
-  Other hardware capabilities and mode availability are validated on application.
+- By default only saved profiles compatible with the connected display topology
+  are listed, in their saved Profile Manager order. Settings can reveal
+  incompatible profiles as unavailable rows, but they are never included in
+  the navigation ring. Extra connected displays do not prevent applicability:
+  an omitted active display will be disabled when switching. Other hardware
+  capabilities and mode availability are validated on application.
 - The Quick Switcher uses the same profile theme icons and fallback as the
-  Profile Manager. The checkmark stays on the initial selection while the
-  highlight moves during navigation.
+  Profile Manager. The Active checkmark stays on the initial profile while the
+  native selection highlight moves during navigation. Active display counts
+  describe each saved snapshot, not the current hardware state. Settings can
+  hide counts or keyboard hints for a compact list. Long names are elided and
+  long lists scroll to keep the highlighted row visible.
 - Keep Meta held and press P to cycle forward, or Shift+P to cycle backward.
   KDE's global shortcut may launch another process; that process forwards the
   activation to the existing selection session over a user-local socket.
@@ -230,6 +235,10 @@ and **Restore Defaults** changes the draft until saved.
 - Invalid settings files are protected from overwrite. A profile switch is
   refused until the settings are corrected or moved; a missing file restores
   the default confirmation policy.
+- **Quick Switcher** preferences control display counts, keyboard hints and
+  whether incompatible profiles are visible (disabled and skipped during cycling).
+  They are read when opening a new picker session. Invalid settings prevent
+  the picker from opening.
 - Demo settings are kept in memory and never modify the live configuration.
   The Quick Switcher demo starts with default settings.
 

@@ -1,21 +1,25 @@
 """Keyboard-only popup. Actual display operations live outside this widget."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QGuiApplication
-from PyQt6.QtWidgets import QDialog, QListWidget, QListWidgetItem, QVBoxLayout
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont, QFontMetrics, QGuiApplication
+from PyQt6.QtWidgets import QAbstractItemView, QDialog, QLabel, QListWidget, QListWidgetItem, QStyle, QVBoxLayout
 
 from ..core.quick_selection import QuickSelection, SelectionPhase
+from ..models.settings import QuickSwitcherSettings
 from .profile_icons import profile_icon
+from .quick_item_delegate import QuickItemDelegate, QuickRole, display_count_text
 
 
 class QuickSwitcher(QDialog):
     resolved = pyqtSignal(object, str)
 
-    def __init__(self, selection: QuickSelection, log=print, *, modifier_query=None):
+    def __init__(self, selection: QuickSelection, log=print, *,
+                 settings: QuickSwitcherSettings | None = None, modifier_query=None):
         super().__init__()
         self.selection = selection
         self.log = log
+        self.settings = settings if settings is not None else QuickSwitcherSettings()
         self.modifier_query = modifier_query or QGuiApplication.queryKeyboardModifiers
         self.setWindowTitle('ScreenFlux Quick Switcher')
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -27,14 +31,64 @@ class QuickSwitcher(QDialog):
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.list.setUniformItemSizes(True)
-        self.list.setIconSize(QSize(24, 24))
-        for i, profile in enumerate(selection.profiles):
-            item = QListWidgetItem(profile_icon(profile.icon),
-                                   ('✓  ' if i == selection.initial_index else '    ') + profile.name)
+        self.list.setAccessibleName('Display profiles')
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.list.setItemDelegate(QuickItemDelegate(self.settings.show_display_count, self.list))
+        self._rows: dict[int, int] = {}
+        metrics = self.list.fontMetrics()
+        active_font = QFont(self.list.font())
+        active_font.setBold(True)
+        active_metrics = QFontMetrics(active_font)
+        content_width = 0
+        for entry in selection.entries:
+            applicable = entry.selection_index is not None
+            if not applicable and not self.settings.show_incompatible_profiles:
+                continue
+            profile = entry.profile
+            active = entry.selection_index == selection.initial_index
+            count = sum(s.enabled for s in profile.settings)
+            item = QListWidgetItem(profile_icon(profile.icon), profile.name)
+            item.setData(QuickRole.ACTIVE, active)
+            item.setData(QuickRole.DISPLAY_COUNT, count)
+            item.setData(QuickRole.APPLICABLE, applicable)
+            description = ['Active profile'] if active else []
+            if not applicable:
+                description.append('Unavailable for connected displays')
+                item.setFlags(item.flags() & ~(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable))
+            if self.settings.show_display_count:
+                description.append(display_count_text(count))
+            item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, ' · '.join(description))
+            if applicable:
+                self._rows[entry.selection_index] = self.list.count()
             self.list.addItem(item)
-        self.list.setCurrentRow(selection.index)
+            name_width = (active_metrics if active else metrics).horizontalAdvance(profile.name)
+            if self.settings.show_display_count:
+                name_width = max(name_width, metrics.horizontalAdvance(display_count_text(count)))
+            status = '✓ Active' if active else 'Unavailable' if not applicable else ''
+            status_width = metrics.horizontalAdvance(status) + QuickItemDelegate.GAP if status else 0
+            content_width = max(content_width, name_width + status_width)
         layout.addWidget(self.list)
-        self.resize(340, min(420, max(66, self.list.sizeHintForRow(0) * len(selection.profiles) + 35)))
+        self.hints = QLabel('Meta+P: Cycle · Meta+Shift+P: Reverse\nRelease Meta to apply')
+        self.hints.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hints.setVisible(self.settings.show_keyboard_hints)
+        layout.addWidget(self.hints)
+
+        # Fit common lists, cap long ones and let the view scroll natively.
+        self.list.setMinimumHeight(0)
+        row_height = self.list.sizeHintForRow(0)
+        list_height = min(420, self.list.count() * row_height + 2 * self.list.frameWidth())
+        hints_height = (self.hints.sizeHint().height() + layout.spacing()
+                        if self.settings.show_keyboard_hints else 0)
+        frame = 2 * self.list.frameWidth()
+        scrollbar = (self.list.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+                     if self.list.count() * row_height + frame > list_height else 0)
+        preferred_width = (content_width + 2 * QuickItemDelegate.MARGIN + QuickItemDelegate.ICON_SIZE
+                           + QuickItemDelegate.GAP + frame + scrollbar + 16)
+        if self.settings.show_keyboard_hints:
+            preferred_width = max(preferred_width, self.hints.sizeHint().width() + 16)
+        self.resize(max(360, min(520, preferred_width)), list_height + hints_height + 16)
+        self._sync_highlight()
 
         self._resolved = False
         self._activated = False
@@ -52,6 +106,7 @@ class QuickSwitcher(QDialog):
     def open_session(self):
         self.activation_timeout.start(1500)
         self.show()
+        self._sync_highlight()
         self.raise_()
         self.activateWindow()
         self.setFocus()
@@ -98,8 +153,13 @@ class QuickSwitcher(QDialog):
         if self._resolved or self.selection.phase is not SelectionPhase.SELECTING:
             return
         self.selection.cycle(direction)
-        self.list.setCurrentRow(self.selection.index)
+        self._sync_highlight()
         self.log(f'selection={self.selection.profiles[self.selection.index].name}')
+
+    def _sync_highlight(self) -> None:
+        row = self._rows[self.selection.index]
+        self.list.setCurrentRow(row)
+        self.list.scrollToItem(self.list.item(row), QAbstractItemView.ScrollHint.EnsureVisible)
 
     def forwarded(self):
         if self._resolved or self.selection.phase is not SelectionPhase.SELECTING:

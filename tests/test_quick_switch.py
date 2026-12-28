@@ -15,6 +15,8 @@ from screenflux.core.quick_selection import QuickSelection, SelectionPhase
 from screenflux.core.switch_transaction import SwitchResult, commit_switch
 from screenflux.errors import DisplayError
 from screenflux.gui.quick_switcher import QuickSwitcher
+from screenflux.gui.quick_item_delegate import QuickRole
+from screenflux.models.settings import QuickSwitcherSettings
 from screenflux.gui.profile_icons import profile_icon
 from screenflux.integrations.instance_lock import instance_lock
 from screenflux.integrations.quick_launcher import _demo_profiles
@@ -255,10 +257,11 @@ class TestQuickWidget(QuickFixture):
         self.addCleanup(widget.close)
         self.assertEqual(resolve.call_args_list, [call(p.icon) for p in selection.profiles])
         self.assertEqual(widget.list.count(), len(selection.profiles))
-        self.assertEqual(widget.list.item(0).text(), '✓  Current')
+        self.assertEqual(widget.list.item(0).text(), 'Current')
+        self.assertTrue(widget.list.item(0).data(QuickRole.ACTIVE))
         for row, profile in enumerate(selection.profiles):
             self.assertFalse(widget.list.item(row).icon().isNull())
-            self.assertEqual(widget.list.item(row).text().strip().removeprefix('✓  '), profile.name)
+            self.assertEqual(widget.list.item(row).text(), profile.name)
 
     def test_icon_rows_keep_initial_marker_and_navigation_order(self):
         general, gaming, tv, all_displays = self.manager.profiles
@@ -268,16 +271,101 @@ class TestQuickWidget(QuickFixture):
         widget = QuickSwitcher(s, lambda _: None, modifier_query=lambda: self.modifiers)
         self.addCleanup(widget.close)
         self.assertEqual([widget.list.item(i).text().strip() for i in range(widget.list.count())],
-                         ['Gaming', '✓  General'])
+                         ['Gaming', 'General'])
         self.assertEqual(widget.list.currentRow(), 1)
         widget.event(QEvent(QEvent.Type.WindowActivate))
         widget.forwarded()
         self.assertEqual(widget.list.currentRow(), 0)
-        self.assertEqual(widget.list.item(1).text(), '✓  General')
-        self.assertEqual(widget.list.item(0).text(), '    Gaming')
+        self.assertTrue(widget.list.item(1).data(QuickRole.ACTIVE))
+        self.assertFalse(widget.list.item(0).data(QuickRole.ACTIVE))
         self.assertFalse(widget.list.item(0).icon().isNull())
         widget.cycle(-1)
         self.assertEqual(widget.list.currentRow(), 1)
+
+    def test_incompatible_rows_are_visible_but_never_selectable(self):
+        general, gaming, tv, all_displays = self.manager.profiles
+        self.backend.items[-1].connected = False
+        selection = QuickSelection(self.manager.refresh(), [tv, gaming, all_displays, general])
+        widget = QuickSwitcher(selection, lambda _: None,
+                               settings=QuickSwitcherSettings(show_incompatible_profiles=True),
+                               modifier_query=lambda: self.modifiers)
+        self.addCleanup(widget.close)
+        self.assertEqual([widget.list.item(i).text() for i in range(widget.list.count())],
+                         ['TV', 'Gaming', 'All displays', 'General'])
+        self.assertEqual(widget.list.currentRow(), 3)
+        self.assertTrue(widget.list.item(3).data(QuickRole.ACTIVE))
+        for row in (0, 2):
+            item = widget.list.item(row)
+            self.assertFalse(item.data(QuickRole.APPLICABLE))
+            self.assertFalse(item.flags() & Qt.ItemFlag.ItemIsEnabled)
+            self.assertFalse(item.flags() & Qt.ItemFlag.ItemIsSelectable)
+        widget.event(QEvent(QEvent.Type.WindowActivate))
+        widget.forwarded()
+        self.assertEqual(widget.list.currentRow(), 1)
+        widget.cycle(-1)
+        self.assertEqual(widget.list.currentRow(), 3)
+        widget.cycle(-1)
+        self.assertEqual(widget.list.currentRow(), 1)
+        results = []
+        widget.resolved.connect(lambda target, _: results.append(target))
+        self.modifiers = Qt.KeyboardModifier.NoModifier
+        widget.keyReleaseEvent(QKeyEvent(QEvent.Type.KeyRelease, Qt.Key.Key_Meta, self.modifiers))
+        self.assertEqual(results, [gaming])
+
+    def test_only_incompatible_profiles_leave_current_as_only_target(self):
+        self.backend.items[-1].connected = False
+        state = self.manager.refresh()
+        selection = QuickSelection(state, [self.manager.profiles[2]])
+        widget = QuickSwitcher(selection, lambda _: None,
+                               settings=QuickSwitcherSettings(show_incompatible_profiles=True),
+                               modifier_query=lambda: self.modifiers)
+        self.addCleanup(widget.close)
+        self.assertEqual([widget.list.item(i).text() for i in range(widget.list.count())],
+                         ['Current', 'TV'])
+        self.assertTrue(widget.list.item(0).data(QuickRole.ACTIVE))
+        widget.event(QEvent(QEvent.Type.WindowActivate))
+        widget.cycle()
+        self.assertEqual(widget.list.currentRow(), 0)
+        self.assertIsNone(selection.release())
+
+    def test_display_count_and_hints_preferences(self):
+        self.assertEqual(self.widget.list.item(0).data(QuickRole.DISPLAY_COUNT), 2)
+        self.assertEqual(self.widget.list.item(1).data(QuickRole.DISPLAY_COUNT), 1)
+        self.assertIn('Active profile', self.widget.list.item(0).data(Qt.ItemDataRole.AccessibleDescriptionRole))
+        self.assertIn('2 active displays', self.widget.list.item(0).data(Qt.ItemDataRole.AccessibleDescriptionRole))
+        self.assertFalse(self.widget.hints.isHidden())
+        compact = QuickSwitcher(self.session, lambda _: None,
+                                settings=QuickSwitcherSettings(False, False, False))
+        self.addCleanup(compact.close)
+        self.assertTrue(compact.hints.isHidden())
+        self.assertLess(compact.list.sizeHintForRow(0), self.widget.list.sizeHintForRow(0))
+        self.assertNotIn('display', compact.list.item(0).data(Qt.ItemDataRole.AccessibleDescriptionRole))
+
+    def test_long_list_scrolls_to_active_and_highlighted_rows(self):
+        # Put the active profile last, so startup and forward wrap must scroll.
+        profiles = [capture(f'Long profile {i} ' + 'name ' * 60, self.backend.outputs())
+                    for i in range(24)]
+        active = self.state.active
+        selection = QuickSelection(self.state, [*profiles, active])
+        widget = QuickSwitcher(selection, lambda _: None, modifier_query=lambda: self.modifiers)
+        self.addCleanup(widget.close)
+        widget.show()
+        for _ in range(3):
+            self.app.processEvents()
+        widget._sync_highlight()
+        self.app.processEvents()
+        self.assertGreater(widget.list.verticalScrollBar().maximum(), 0)
+        self.assertTrue(widget.list.viewport().rect().contains(
+            widget.list.visualItemRect(widget.list.currentItem())))
+        widget.event(QEvent(QEvent.Type.WindowActivate))
+        widget.cycle()
+        self.app.processEvents()
+        self.assertEqual(widget.list.currentRow(), 0)
+        self.assertTrue(widget.list.viewport().rect().contains(
+            widget.list.visualItemRect(widget.list.currentItem())))
+        self.assertEqual(widget.list.item(0).text(), profiles[0].name)
+        self.assertLessEqual(widget.width(), 520)
+        self.assertFalse(widget.grab().isNull())
 
     def test_reverse_repeat_and_unchanged(self):
         self.activate()

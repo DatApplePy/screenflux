@@ -1,4 +1,5 @@
 """A Qt-independent, single-use Quick Switcher selection session."""
+from dataclasses import dataclass
 from enum import Enum, auto
 
 from ..models import Profile
@@ -12,6 +13,13 @@ class SelectionPhase(Enum):
     FINISHED = auto()
 
 
+@dataclass(frozen=True)
+class QuickEntry:
+    """A saved-order presentation row; None is never a navigation target."""
+    profile: Profile
+    selection_index: int | None
+
+
 class QuickSelection:
     """Navigation is side-effect-free; only release can return a target."""
 
@@ -23,6 +31,11 @@ class QuickSelection:
         else:
             self.profiles.insert(0, state.current)
             self.initial_index = 0
+        # Keep incompatible rows separate from the existing navigation ring.
+        # Only the view may choose to display them; cycle/release stay unchanged.
+        selectable = {p.id: i for i, p in enumerate(self.profiles)}
+        rows = [state.current, *profiles] if self.profiles[0] is state.current else profiles
+        self.entries = tuple(QuickEntry(p, selectable.get(p.id)) for p in rows)
         self.index = self.initial_index
         self.phase = SelectionPhase.OPENING
 

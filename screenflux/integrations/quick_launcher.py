@@ -110,7 +110,15 @@ def run_quick_switch(*, demo: bool = False) -> int:
             return 1
 
         settings_repository = SettingsRepository(settings_path_for(manager.repository.path))
-        window = QuickSwitcher(selection, log)
+        try:
+            settings = settings_repository.load()
+        except (OSError, ValueError) as exc:
+            message = (f'Could not read settings: {exc}\n\nNo display changes were applied. '
+                       f'Check or move the settings file and try again:\n{settings_repository.path}')
+            log(message)
+            QMessageBox.warning(None, 'ScreenFlux Quick Switcher', message)
+            return 1
+        window = QuickSwitcher(selection, log, settings=settings.quick_switcher)
         log(f'--- new session; Qt platform={app.platformName()}; demo={demo} ---')
 
         def forward():

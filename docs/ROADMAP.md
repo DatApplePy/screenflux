@@ -178,9 +178,9 @@ keyboard workflow and on-demand process lifecycle.
 
 ### Required
 
-- [ ] Visually distinguish the active profile from the highlighted profile
+- [x] Visually distinguish the active profile from the highlighted profile
   in the Quick Switcher.
-- [ ] Add a compact display count and other genuinely useful profile
+- [x] Add a compact display count and other genuinely useful profile
   metadata to the picker; preserve a simple list and fast navigation.
 - [ ] Improve KDE palette/theme integration and test light/dark themes,
   fractional scaling, HiDPI and keyboard accessibility.
@@ -200,7 +200,7 @@ keyboard workflow and on-demand process lifecycle.
 - [x] User-selectable profile icons (already implemented in v0.5.0).
 - [ ] Error notifications where available without a permanent background
   service.
-- [ ] Configurable visibility of incompatible profiles; they must never
+- [x] Configurable visibility of incompatible profiles; they must never
   become selectable solely because they are visible.
 
 ### Implementation order
