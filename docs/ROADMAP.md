@@ -186,7 +186,7 @@ keyboard workflow and on-demand process lifecycle.
   fractional scaling, HiDPI and keyboard accessibility.
 - [x] Add a separate versioned user settings store (`settings.json`), with
   validated defaults, atomic writes and protection against invalid existing files.
-- [ ] Add a settings UI.
+- [x] Add a settings UI (modal editor, Save/Cancel/Restore Defaults, and error handling).
 - [ ] Make user confirmation optional, enabled by default, with a configurable
   timeout of 5–30 seconds (default 15). Keep verification and automatic rollback
   on detected application failures mandatory, independent of confirmation.

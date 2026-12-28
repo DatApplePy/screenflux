@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from PyQt6.QtCore import QSignalBlocker
-from PyQt6.QtGui import QKeySequence, QShortcut
+from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -24,12 +24,14 @@ from ..core.switch_transaction import RollbackError, SwitchResult, commit_switch
 from ..errors import DisplayError
 from ..models import Output, Profile, ProfileType
 from ..repositories.profile_repository import ProfileRepository
+from ..repositories.settings_repository import SettingsRepository, settings_path_for
 from ..services.display_service import DisplayService
 from ..services.profile_service import can_apply
 from .confirm import Confirm
 from .dialogs.icon_picker import IconPickerDialog
 from .dialogs.profile_rename import ProfileRenameDialog
 from .dialogs.profile_import import ProfileImportDialog
+from .dialogs.settings_dialog import SettingsDialog
 from .display_configurator import DisplayConfiguratorLauncher
 from .panels.profile_diff import ProfileDiffPanel
 from .panels.properties import PropertiesPanel
@@ -43,6 +45,8 @@ class Window(QDialog):
     def __init__(self, service: DisplayService, repository: ProfileRepository, launcher=None, *, demo: bool = False):
         super().__init__()
         self.manager = ProfileManager(service, repository)
+        self.settings_repository = SettingsRepository(
+            None if demo else settings_path_for(repository.path))
         self.outputs: list[Output] = []
         self.current: Profile | None = None
         self.storage_available = True
@@ -100,6 +104,11 @@ class Window(QDialog):
         self.config_button.clicked.connect(self.open_configurator)
         self.config_button.setEnabled(self.launcher is not None)
         header.insertWidget(header.count() - 1, self.config_button)
+
+        self.settings_button = QPushButton(QIcon.fromTheme('preferences-system'), 'Settings')
+        self.settings_button.setToolTip('Configure ScreenFlux preferences.')
+        self.settings_button.clicked.connect(self.open_settings)
+        header.addWidget(self.settings_button)
 
     def _build_body(self, root: QVBoxLayout) -> None:
         body = QHBoxLayout()
@@ -475,6 +484,26 @@ class Window(QDialog):
             if self.manager.state_warning:
                 QMessageBox.warning(self, "Application state", self.manager.state_warning)
             self.accept()
+
+    def open_settings(self) -> None:
+        if self.configurator_busy:
+            return
+        try:
+            settings = self.settings_repository.load()
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(
+                self, 'Could not read settings',
+                f'{exc}\n\nThe existing settings file will not be overwritten. '
+                f'Check or move the file before reopening Settings:\n{self.settings_repository.path}',
+            )
+            return
+
+        dialog = SettingsDialog(settings, self.settings_repository.save, self)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.status.setText('Settings saved. Displays unchanged.')
+        finally:
+            dialog.deleteLater()
 
     def open_configurator(self) -> None:
         if self.configurator_busy or self.launcher is None:
