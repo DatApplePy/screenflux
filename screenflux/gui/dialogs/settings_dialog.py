@@ -9,41 +9,11 @@ from PyQt6.QtWidgets import (
     QLabel, QSpinBox, QVBoxLayout,
 )
 
+from ..widgets import WrappedLabel
 from ...models.settings import (
     LOG_LEVELS, MAX_CONFIRMATION_TIMEOUT, MIN_CONFIRMATION_TIMEOUT,
     ConfirmationSettings, LoggingSettings, QuickSwitcherSettings, Settings,
 )
-
-
-class _WrappedLabel(QLabel):
-    """Keep multiline messages readable when text or dialog width changes."""
-
-    def __init__(self, text: str = ''):
-        super().__init__(text)
-        self.setWordWrap(True)
-
-    def setText(self, text: str) -> None:
-        super().setText(text)
-        if self.isVisible():
-            self._fit_height()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        if event.size().width() != event.oldSize().width():
-            self._fit_height()
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._fit_height()
-
-    def _fit_height(self) -> None:
-        # QLabel.heightForWidth() respects the existing minimum height.
-        # Remove that constraint before measuring, otherwise a shorter text
-        # can never undo the minimum established by a longer one.
-        self.setMinimumHeight(0)
-        height = self.heightForWidth(self.width())
-        if height >= 0:
-            self.setMinimumHeight(height)
 
 
 class SettingsDialog(QDialog):
@@ -58,7 +28,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._build_quick_switcher())
         layout.addWidget(self._build_logging())
 
-        self.error = _WrappedLabel()
+        self.error = WrappedLabel()
         self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.hide()
         layout.addWidget(self.error)
@@ -94,10 +64,10 @@ class SettingsDialog(QDialog):
         form.addRow(self.timeout_label, self.confirmation_timeout)
         layout.addLayout(form)
 
-        self.confirmation_hint = _WrappedLabel()
+        self.confirmation_hint = WrappedLabel()
         layout.addWidget(self.confirmation_hint)
 
-        rollback = _WrappedLabel('Automatic rollback on detected application failures is always enabled.')
+        rollback = WrappedLabel('Automatic rollback on detected application failures is always enabled.')
         layout.addWidget(rollback)
         return group
 

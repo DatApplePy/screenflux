@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QLabel,
 
 from ...models import Profile, ProfileType
 from ...services.preview_geometry import logical_size
+from ..widgets import ElidedLabel
 from .property_format import PROPERTY_GROUPS, format_value, property_label
 
 
@@ -20,8 +21,7 @@ class PropertiesPanel(QWidget):
         self.connected_keys: set[str] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 0)
-        self.heading = QLabel()
-        self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.heading = ElidedLabel()
         self.output_selector = QComboBox()
         self.output_selector.setAccessibleName('Display in selected profile')
         self.connection = QLabel()

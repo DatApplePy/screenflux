@@ -286,6 +286,33 @@ screenflux/
 
 Tests include a 105-mode fixture based on the provided real text and JSON dumps, simulated display changes, profile persistence, semantic profile differences, validated profile exchange, and GUI workflow.
 
+### Theme and scaling checks
+
+ScreenFlux uses the system Qt style, palette, font and theme icons rather
+than its own light/dark theme. The preview uses matching palette foreground
+and background roles, with a 5% tint of AlternateBase toward white or black
+whichever better distinguishes secondary displays from Base. Long headings,
+small preview labels and each display's details line are elided without
+altering the saved profile. Full headings and preview details remain available
+in tooltips and accessibility descriptions.
+
+Widget and icon dimensions are logical Qt pixels. Qt handles device-pixel
+scaling; ScreenFlux does not multiply widget sizes or saved display geometry
+by the device pixel ratio.
+
+The offscreen GUI tests cover 10, 16 and 22 point fonts, light and dark
+palettes, long profile names, and label fitting. Run the full suite at
+different scale factors in separate processes, for example:
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.25 python3 -m unittest discover -s tests
+```
+
+Offscreen tests do not replace manual checks in a real KDE Wayland session:
+check Breeze Light/Dark, fractional and mixed-output scaling, keyboard focus,
+the icon picker, preview and confirmation dialog. Popup placement is a separate
+Wayland research task.
+
 ## Limitations
 
 For the 0.5.0 release candidate verification, see [Release review and manual

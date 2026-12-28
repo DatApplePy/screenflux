@@ -32,6 +32,7 @@ class ProfileListView(QListView):
         self.setDropIndicatorShown(False)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setMinimumWidth(255)
+        self.setAccessibleName('Display profiles')
         self._menu_pressed = None
         self._drop_row: int | None = None
         self._drag_position = QPoint()

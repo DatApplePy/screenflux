@@ -24,7 +24,6 @@ class IconPickerDialog(QDialog):
         self.choices.setWrapping(True)
         self.choices.setWordWrap(True)
         self.choices.setIconSize(QSize(42, 42))
-        self.choices.setGridSize(QSize(118, 86))
         self.choices.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.choices.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
@@ -33,6 +32,12 @@ class IconPickerDialog(QDialog):
             # Keep an existing custom theme name (e.g. imported in a future
             # version), even if it is missing from this theme or curated list.
             entries.append((icon, 'Current icon'))
+        metrics = self.choices.fontMetrics()
+        self.choices.setGridSize(QSize(
+            max(118, max(metrics.horizontalAdvance(title) for _, title in entries) + 24),
+            max(86, self.choices.iconSize().height() + 2 * metrics.height() + 12),
+        ))
+        self.choices.setAccessibleName('Profile icons')
         for value, title in entries:
             item = QListWidgetItem(profile_icon(value), title)
             item.setData(Qt.ItemDataRole.UserRole, value)

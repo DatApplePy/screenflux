@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QHeaderView, QLabel,
 from ...models import Output, Profile, ProfileType
 from ...models.profile_diff import ChangeKind, PropertyChange
 from ...services.profile_diff_service import ProfileDiffService
+from ..widgets import ElidedLabel
 from .property_format import format_value, property_label
 
 
@@ -22,8 +23,7 @@ class ProfileDiffPanel(QWidget):
         self._after = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 0)
-        self.heading = QLabel()
-        self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.heading = ElidedLabel()
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.show_info = QCheckBox('Show informational differences')

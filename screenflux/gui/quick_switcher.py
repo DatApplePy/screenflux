@@ -71,6 +71,7 @@ class QuickSwitcher(QDialog):
         layout.addWidget(self.list)
         self.hints = QLabel('Meta+P: Cycle · Meta+Shift+P: Reverse\nRelease Meta to apply')
         self.hints.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hints.setWordWrap(True)
         self.hints.setVisible(self.settings.show_keyboard_hints)
         layout.addWidget(self.hints)
 
@@ -78,8 +79,6 @@ class QuickSwitcher(QDialog):
         self.list.setMinimumHeight(0)
         row_height = self.list.sizeHintForRow(0)
         list_height = min(420, self.list.count() * row_height + 2 * self.list.frameWidth())
-        hints_height = (self.hints.sizeHint().height() + layout.spacing()
-                        if self.settings.show_keyboard_hints else 0)
         frame = 2 * self.list.frameWidth()
         scrollbar = (self.list.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
                      if self.list.count() * row_height + frame > list_height else 0)
@@ -87,7 +86,10 @@ class QuickSwitcher(QDialog):
                            + QuickItemDelegate.GAP + frame + scrollbar + 16)
         if self.settings.show_keyboard_hints:
             preferred_width = max(preferred_width, self.hints.sizeHint().width() + 16)
-        self.resize(max(360, min(520, preferred_width)), list_height + hints_height + 16)
+        width = max(360, min(520, preferred_width))
+        hints_height = (self.hints.heightForWidth(width - 16) + layout.spacing()
+                        if self.settings.show_keyboard_hints else 0)
+        self.resize(width, list_height + hints_height + 16)
         self._sync_highlight()
 
         self._resolved = False

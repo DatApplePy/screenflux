@@ -5,11 +5,12 @@ from math import ceil
 from time import monotonic
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
 
 from ..errors import DisplayError
 from ..models.settings import DEFAULT_CONFIRMATION_TIMEOUT
 from ..repositories.settings_repository import SettingsRepository
+from .widgets import WrappedLabel
 
 
 class Confirm(QDialog):
@@ -21,8 +22,7 @@ class Confirm(QDialog):
         self.remaining = seconds
         self._deadline: float | None = None
         layout = QVBoxLayout(self)
-        self.countdown = QLabel()
-        self.countdown.setWordWrap(True)
+        self.countdown = WrappedLabel()
         layout.addWidget(self.countdown)
         row = QHBoxLayout()
         layout.addLayout(row)
@@ -38,7 +38,8 @@ class Confirm(QDialog):
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.tick)
         self.update_text()
-        self.resize(360, 120)
+        width = max(360, self.minimumSizeHint().width())
+        self.resize(width, max(120, layout.totalHeightForWidth(width), self.minimumSizeHint().height()))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

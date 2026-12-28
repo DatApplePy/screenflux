@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from PyQt6.QtCore import QSignalBlocker
+from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
@@ -37,6 +37,7 @@ from .panels.profile_diff import ProfileDiffPanel
 from .panels.properties import PropertiesPanel
 from .preview import Preview
 from .profiles import ProfileListView
+from .widgets import ElidedLabel
 
 
 class Window(QDialog):
@@ -143,8 +144,7 @@ class Window(QDialog):
         preview_layout.setContentsMargins(0, 4, 0, 0)
         self.preview = Preview()
         preview_layout.addWidget(self.preview, 1)
-        self.detail = QLabel()
-        self.detail.setWordWrap(True)
+        self.detail = ElidedLabel(multiline=True)
         preview_layout.addWidget(self.detail)
         self.properties_panel = PropertiesPanel()
         self.diff_panel = ProfileDiffPanel()
@@ -157,11 +157,13 @@ class Window(QDialog):
     def _build_footer(self, root: QVBoxLayout) -> None:
         self.status = QLabel()
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         root.addWidget(self.status)
         footer = QHBoxLayout()
         root.addLayout(footer)
-        footer.addWidget(QLabel("↑ ↓  Select     Enter  Apply     Esc  Close"))
-        footer.addStretch()
+        keyboard_hint = QLabel("↑ ↓  Select     Enter  Apply     Esc  Close")
+        keyboard_hint.setWordWrap(True)
+        footer.addWidget(keyboard_hint, 1)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
         footer.addWidget(close)

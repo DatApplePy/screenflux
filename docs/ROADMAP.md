@@ -182,8 +182,11 @@ keyboard workflow and on-demand process lifecycle.
   in the Quick Switcher.
 - [x] Add a compact display count and other genuinely useful profile
   metadata to the picker; preserve a simple list and fast navigation.
-- [ ] Improve KDE palette/theme integration and test light/dark themes,
-  fractional scaling, HiDPI and keyboard accessibility.
+- [x] Improve theme palette integration, text fitting and accessible labels;
+  validate light/dark palettes, large fonts and fractional/HiDPI scale factors
+  with offscreen GUI tests.
+- [ ] Verify actual Breeze light/dark themes, mixed per-output Wayland scaling
+  and keyboard accessibility manually.
 - [x] Add a separate versioned user settings store (`settings.json`), with
   validated defaults, atomic writes and protection against invalid existing files.
 - [x] Add a settings UI (modal editor, Save/Cancel/Restore Defaults, and error handling).
