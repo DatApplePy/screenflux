@@ -193,7 +193,10 @@ keyboard workflow and on-demand process lifecycle.
 - [x] Make user confirmation optional, enabled by default, with a configurable
   timeout of 5–30 seconds (default 15). Keep verification and automatic rollback
   on detected application failures mandatory, independent of confirmation.
-- [ ] Improve error messages and make logging levels configurable.
+- [x] Improve error messages and make logging levels configurable: shared
+  stderr/file logging, bounded rotation, runtime level changes, per-invocation
+  override, backend and transaction diagnostics, consistent rollback failures.
+- [x] Verify logging from the real KDE session and the Settings UI manually.
 - [ ] Investigate configurable popup placement (primary, active or cursor
   display) as the final implementation research task, with a reliable fallback
   if Wayland cannot honor placement. Expose only verified placement options.

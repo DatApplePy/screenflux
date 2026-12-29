@@ -1,6 +1,7 @@
 """Edit a draft of the user preferences; the caller owns persistence."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from PyQt6.QtCore import Qt
@@ -14,6 +15,9 @@ from ...models.settings import (
     LOG_LEVELS, MAX_CONFIRMATION_TIMEOUT, MIN_CONFIRMATION_TIMEOUT,
     ConfirmationSettings, LoggingSettings, QuickSwitcherSettings, Settings,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class SettingsDialog(QDialog):
@@ -89,6 +93,9 @@ class SettingsDialog(QDialog):
         layout = QFormLayout(group)
         self.log_level = QComboBox()
         self.log_level.addItems(LOG_LEVELS)
+        self.log_level.setToolTip(
+            'Minimum severity for ScreenFlux diagnostics. DEBUG includes backend and shortcut details. '
+            'The saved level takes effect immediately, unless overridden on the command line.')
         layout.addRow('Log level:', self.log_level)
         return group
 
@@ -133,6 +140,8 @@ class SettingsDialog(QDialog):
         try:
             self._save(self.draft())
         except (OSError, ValueError) as exc:
+            logger.error('Could not save settings: %s', exc)
+            logger.debug('Settings save failure details', exc_info=True)
             self.error.setText(f'Could not save settings: {exc}')
             self.error.show()
             return

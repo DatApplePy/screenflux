@@ -77,12 +77,54 @@ with the absolute executable path. The four demo profiles are simulated, and
 neither real displays nor saved profiles are touched. Invoking the switcher
 from a terminal without Meta held closes it on activation.
 
-The log can be inspected with:
+### Diagnostics and logging
+
+Choose the minimum log level in **Settings → Diagnostics**. The saved
+level applies immediately to the running Profile Manager and is read on
+the next Quick Switcher invocation. It does not change confirmation,
+rollback, error dialogs or profiles.
+
+| Level | What is included |
+|---|---|
+| DEBUG | Shortcut navigation/focus, KScreen commands, timings, readback and exception traces, plus all higher levels |
+| INFO (default) | Profile modifications, switch results, confirmation and rollback outcomes, plus warnings and errors |
+| WARNING | Recoverable operational problems, including failed application attempts that trigger rollback |
+| ERROR | Failed operations and rollback failures |
+
+The Profile Manager and Quick Switcher write to stderr and separate
+session-local rotating log files (1 MiB rotation threshold, two backups).
+The demo manager logs to stderr only; the demo picker has its own file.
+If the file cannot be opened, the program continues with stderr diagnostics.
+Use the following commands in fish (the runtime directory normally belongs
+to the current login session; without XDG_RUNTIME_DIR, ScreenFlux uses
+`/tmp/screenflux-<uid>`):
 
 ```fish
+tail -n 100 "$XDG_RUNTIME_DIR/screenflux-manager.log"
 tail -n 100 "$XDG_RUNTIME_DIR/screenflux-quick.log"
 tail -n 100 "$XDG_RUNTIME_DIR/screenflux-quick-demo.log"
 ```
+
+For one-off diagnostics, override the saved level without modifying settings:
+
+```sh
+./run --log-level DEBUG
+./run --quick-switch --demo --log-level DEBUG
+./run --list --log-level DEBUG
+./run --diagnose --log-level DEBUG
+```
+
+The override remains in effect for the entire invocation, even after saving
+Settings. The CLI's normal read-only output stays on stdout; diagnostics go
+to stderr. Invalid settings are never overwritten or bypassed for switching:
+only diagnostic verbosity falls back to INFO (or the explicit CLI override).
+Normal cancellation/rejection is not an error. When application fails,
+the UI distinguishes successful restoration from a critical rollback failure.
+
+Logs are local, not uploaded. Debug logs can contain profile names/UUIDs,
+connector names, file paths and KScreen command arguments. Review them before
+sharing. Raw KScreen output is only requested explicitly with `--diagnose`
+(the backend does not automatically dump complete output snapshots into logs).
 
 The previous read-only experiment (`run --shortcut-probe`) is also retained.
 Its log is `$XDG_RUNTIME_DIR/screenflux-shortcut-probe.log`.

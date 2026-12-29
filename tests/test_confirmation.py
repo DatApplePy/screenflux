@@ -16,7 +16,7 @@ from screenflux.gui.confirm import Confirm, confirmation_for_switch
 from screenflux.gui.quick_switcher import QuickSwitcher
 from screenflux.gui.window import Window
 from screenflux.integrations import quick_launcher
-from screenflux.models.settings import ConfirmationSettings, QuickSwitcherSettings, Settings
+from screenflux.models.settings import ConfirmationSettings, LoggingSettings, QuickSwitcherSettings, Settings
 from screenflux.repositories.profile_repository import ProfileRepository
 from screenflux.repositories.settings_repository import SettingsRepository
 from screenflux.services.display_service import DisplayService
@@ -263,6 +263,55 @@ class TestQuickLauncherConfirmation(SwitchFixture):
             apply.assert_not_called()
             self.assertIn('No display changes were applied', warning.call_args.args[2])
         self.assertEqual(self.settings.path.read_bytes(), b'{broken')
+
+    def test_saved_log_level_filters_quick_switcher_file(self):
+        for level in ('DEBUG', 'ERROR'):
+            with self.subTest(level=level):
+                log_path = self.root / 'screenflux-quick.log'
+                log_path.unlink(missing_ok=True)
+                self.settings.save(Settings(confirmation=ConfirmationSettings(True, 15),
+                                            logging=LoggingSettings(level)))
+                with patch.object(Confirm, 'exec', return_value=QDialog.DialogCode.Rejected):
+                    self.launch()
+                content = log_path.read_text()
+                self.assertEqual('Quick Switcher started' in content, level == 'DEBUG')
+                self.assertEqual('test selection' in content, level == 'DEBUG')
+                self.assertEqual('Switch result=REVERTED' in content, level == 'DEBUG')
+                self.assertNotIn(' WARNING ', content)
+                self.assertNotIn(' ERROR ', content)
+
+    def test_rollback_failure_is_critical_and_exits_with_error(self):
+        self.settings.save(Settings(confirmation=ConfirmationSettings(False, 15),
+                                    logging=LoggingSettings('ERROR')))
+        with patch.object(self.backend, 'apply', side_effect=DisplayError('display failure')), \
+             patch.object(QMessageBox, 'critical') as critical, \
+             patch.object(QMessageBox, 'warning') as warning:
+            self.launch(expected_exit=1)
+            critical.assert_called_once()
+            warning.assert_not_called()
+            self.assertIn('Could not restore the previous configuration', critical.call_args.args[2])
+            self.assertIn('Use KDE Display Configuration', critical.call_args.args[2])
+        content = (self.root / 'screenflux-quick.log').read_text()
+        self.assertIn('ERROR', content)
+        self.assertIn('Rollback failed', content)
+        self.assertNotIn('Quick Switcher started', content)
+
+    def test_failed_apply_with_successful_rollback_is_warning_and_error_exit(self):
+        self.settings.save(Settings(confirmation=ConfirmationSettings(False, 15)))
+        apply = self.backend.apply
+        def fail_target(profile, **kwargs):
+            if profile.name == 'Gaming':
+                apply(profile, **kwargs)
+                raise DisplayError('readback mismatch')
+            apply(profile, **kwargs)
+        with patch.object(self.backend, 'apply', side_effect=fail_target), \
+             patch.object(QMessageBox, 'warning') as warning, \
+             patch.object(QMessageBox, 'critical') as critical:
+            self.launch(expected_exit=1)
+            warning.assert_called_once()
+            critical.assert_not_called()
+            self.assertIn('Previous configuration restored', warning.call_args.args[2])
+        self.assertEqual(self.enabled(), {'DP-1', 'DP-2'})
 
     def test_demo_ignores_live_settings_and_uses_defaults(self):
         self.settings.save(Settings(confirmation=ConfirmationSettings(False, 30)))

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from PyQt6.QtCore import QSignalBlocker, Qt
@@ -23,6 +25,7 @@ from ..core.profile_manager import ProfileManager
 from ..core.switch_transaction import RollbackError, SwitchResult, commit_switch
 from ..errors import DisplayError
 from ..models import Output, Profile, ProfileType
+from ..models.settings import Settings
 from ..repositories.profile_repository import ProfileRepository
 from ..repositories.settings_repository import SettingsRepository, settings_path_for
 from ..services.display_service import DisplayService
@@ -33,6 +36,7 @@ from .dialogs.profile_rename import ProfileRenameDialog
 from .dialogs.profile_import import ProfileImportDialog
 from .dialogs.settings_dialog import SettingsDialog
 from .display_configurator import DisplayConfiguratorLauncher
+from .feedback import show_failure
 from .panels.profile_diff import ProfileDiffPanel
 from .panels.properties import PropertiesPanel
 from .preview import Preview
@@ -40,12 +44,17 @@ from .profiles import ProfileListView
 from .widgets import ElidedLabel
 
 
+logger = logging.getLogger(__name__)
+
+
 class Window(QDialog):
     """Orchestrate the Qt UI; delegate display and storage operations."""
 
-    def __init__(self, service: DisplayService, repository: ProfileRepository, launcher=None, *, demo: bool = False):
+    def __init__(self, service: DisplayService, repository: ProfileRepository, launcher=None, *,
+                 demo: bool = False, on_logging_changed: Callable[[str], None] | None = None):
         super().__init__()
         self.manager = ProfileManager(service, repository)
+        self.on_logging_changed = on_logging_changed
         self.settings_repository = SettingsRepository(
             None if demo else settings_path_for(repository.path))
         self.outputs: list[Output] = []
@@ -71,6 +80,8 @@ class Window(QDialog):
             self.manager.load()
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self.storage_available = False
+            logger.error('Could not read profiles %s: %s', self.manager.repository.path, exc)
+            logger.debug('Profile storage failure details', exc_info=True)
             return f"Could not read profiles: {exc}"
         return ""
 
@@ -198,7 +209,9 @@ class Window(QDialog):
             self.outputs = []
             self.current = None
             self._render_profiles(None)
-            self.status.setText(str(exc))
+            logger.error('Could not refresh displays: %s', exc)
+            logger.debug('Display refresh failure details', exc_info=True)
+            self.status.setText(f'Could not read displays: {exc}')
             self.save_button.setEnabled(False)
             return False
 
@@ -282,7 +295,7 @@ class Window(QDialog):
             self.rebuild()
             self.list.setCurrentIndex(self.list.profile_model.index_for_id(created.id))
         except (DisplayError, OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Unable to save", str(exc))
+            show_failure(self, "Unable to save", exc)
 
     def _editable_profile(self, profile_id: str) -> Profile | None:
         if self.configurator_busy or not self.storage_available:
@@ -321,7 +334,7 @@ class Window(QDialog):
                 return
             self.manager.rename_profile(profile_id, dialog.validated_name)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not rename profile", str(exc))
+            show_failure(self, "Could not rename profile", exc)
             return
         finally:
             dialog.deleteLater()
@@ -344,7 +357,7 @@ class Window(QDialog):
         try:
             self.manager.update_profile(profile_id)
         except (DisplayError, OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not update profile", str(exc))
+            show_failure(self, "Could not update profile", exc)
             return
         # Refresh the live snapshot and active marker independently of the
         # newly stored configuration. The Core captured fresh state itself.
@@ -363,7 +376,7 @@ class Window(QDialog):
                 return
             self.manager.update_metadata(profile_id, icon=dialog.selected_icon, description=profile.description)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not change profile icon", str(exc))
+            show_failure(self, "Could not change profile icon", exc)
             return
         finally:
             dialog.deleteLater()
@@ -384,7 +397,7 @@ class Window(QDialog):
         try:
             self.manager.update_metadata(profile_id, icon=profile.icon, description=description)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not edit profile description", str(exc))
+            show_failure(self, "Could not edit profile description", exc)
             return
         self.rebuild()
 
@@ -407,7 +420,7 @@ class Window(QDialog):
             finally:
                 dialog.deleteLater()
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not import profile", str(exc))
+            show_failure(self, "Could not import profile", exc)
             return
         self.rebuild()
         self.list.setCurrentIndex(self.list.profile_model.index_for_id(imported.id))
@@ -437,7 +450,7 @@ class Window(QDialog):
         try:
             self.manager.export_profile(profile_id, destination, overwrite=overwrite)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not export profile", str(exc))
+            show_failure(self, "Could not export profile", exc)
             return
         self.status.setText("Profile exported. Displays unchanged.")
 
@@ -450,7 +463,7 @@ class Window(QDialog):
         try:
             self.manager.delete(profile_id)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not delete profile", str(exc))
+            show_failure(self, "Could not delete profile", exc)
             return
         self.rebuild()
         if self.manager.state_warning:
@@ -462,7 +475,7 @@ class Window(QDialog):
         try:
             self.manager.reorder_profiles(ordered_ids)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "Could not reorder profiles", str(exc))
+            show_failure(self, "Could not reorder profiles", exc)
             return
         self.rebuild()
 
@@ -474,11 +487,16 @@ class Window(QDialog):
             confirm = confirmation_for_switch(self.settings_repository, self)
             result = commit_switch(self.manager, profile, None, confirm)
         except RollbackError as exc:
-            QMessageBox.critical(self, "Restore failed", str(exc))
+            show_failure(self, "Restore failed", exc, critical=True)
             self.refresh()
             return
         except DisplayError as exc:
-            QMessageBox.warning(self, "Profile failed", str(exc))
+            show_failure(self, "Profile failed", exc)
+            self.refresh()
+            return
+        except Exception as exc:
+            show_failure(self, "Unexpected profile switch failure", exc, critical=True,
+                         hint='Check the current display configuration before trying again.')
             self.refresh()
             return
         self.refresh()
@@ -493,19 +511,25 @@ class Window(QDialog):
         try:
             settings = self.settings_repository.load()
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(
-                self, 'Could not read settings',
-                f'{exc}\n\nThe existing settings file will not be overwritten. '
-                f'Check or move the file before reopening Settings:\n{self.settings_repository.path}',
+            show_failure(
+                self, 'Could not read settings', exc,
+                hint=('The existing settings file will not be overwritten. '
+                      f'Check or move the file before reopening Settings:\n{self.settings_repository.path}'),
             )
             return
 
-        dialog = SettingsDialog(settings, self.settings_repository.save, self)
+        dialog = SettingsDialog(settings, self._save_settings, self)
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self.status.setText('Settings saved. Displays unchanged.')
         finally:
             dialog.deleteLater()
+
+    def _save_settings(self, settings: Settings) -> None:
+        self.settings_repository.save(settings)
+        if self.on_logging_changed is not None:
+            self.on_logging_changed(settings.logging.level)
+        logger.info('Settings saved; configured log level=%s', settings.logging.level)
 
     def open_configurator(self) -> None:
         if self.configurator_busy or self.launcher is None:
@@ -522,7 +546,7 @@ class Window(QDialog):
         self.refresh()
         self.setEnabled(True)
         if not success:
-            QMessageBox.warning(self, 'Display Configurator', message or 'Could not open Display Configurator.')
+            show_failure(self, 'Display Configurator', message or 'Could not open Display Configurator.')
 
     def reject(self) -> None:
         if not self.configurator_busy:

@@ -1,6 +1,8 @@
 """Keyboard-only popup. Actual display operations live outside this widget."""
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QFontMetrics, QGuiApplication
 from PyQt6.QtWidgets import QAbstractItemView, QDialog, QLabel, QListWidget, QListWidgetItem, QStyle, QVBoxLayout
@@ -11,14 +13,17 @@ from .profile_icons import profile_icon
 from .quick_item_delegate import QuickItemDelegate, QuickRole, display_count_text
 
 
+logger = logging.getLogger(__name__)
+
+
 class QuickSwitcher(QDialog):
     resolved = pyqtSignal(object, str)
 
-    def __init__(self, selection: QuickSelection, log=print, *,
+    def __init__(self, selection: QuickSelection, log=None, *,
                  settings: QuickSwitcherSettings | None = None, modifier_query=None):
         super().__init__()
         self.selection = selection
-        self.log = log
+        self.log = log if log is not None else logger.debug
         self.settings = settings if settings is not None else QuickSwitcherSettings()
         self.modifier_query = modifier_query or QGuiApplication.queryKeyboardModifiers
         self.setWindowTitle('ScreenFlux Quick Switcher')

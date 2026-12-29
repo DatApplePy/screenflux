@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from math import ceil
 from time import monotonic
@@ -11,6 +12,9 @@ from ..errors import DisplayError
 from ..models.settings import DEFAULT_CONFIRMATION_TIMEOUT
 from ..repositories.settings_repository import SettingsRepository
 from .widgets import WrappedLabel
+
+
+logger = logging.getLogger(__name__)
 
 
 class Confirm(QDialog):
@@ -61,6 +65,7 @@ class Confirm(QDialog):
             self.remaining = remaining
             self.update_text()
         if remaining == 0:
+            logger.info('Confirmation timeout elapsed')
             self.reject()
 
     def done(self, result: int) -> None:
@@ -68,6 +73,7 @@ class Confirm(QDialog):
         # the GUI event loop has not yet processed the timeout event.
         if (result == QDialog.DialogCode.Accepted and self._deadline is not None
                 and monotonic() >= self._deadline):
+            logger.info('Confirmation arrived after deadline; rejecting')
             result = QDialog.DialogCode.Rejected
         self.timer.stop()
         self._deadline = None

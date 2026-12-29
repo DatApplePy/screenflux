@@ -18,6 +18,8 @@ from ..services.profile_exchange import read_profile, write_profile
 from ..services.profile_validation import validate_snapshot
 from .profile_matcher import find_matching_profile, matches_profile
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class ProfileState:
@@ -39,7 +41,7 @@ class ProfileManager:
 
     def _warn_state(self, message: str) -> None:
         self.state_warning = message
-        logging.getLogger(__name__).warning(message)
+        logger.warning(message)
 
     def _remember(self, profile_id: str | None) -> None:
         # A failed preference write must not undo an accepted display change.
@@ -75,12 +77,15 @@ class ProfileManager:
                 # The profile may have been removed outside this application.
                 # Do not let a later import accidentally resurrect the preference.
                 self._remember(None)
+        logger.debug('Loaded %d saved profiles', len(self.profiles))
         return self.profiles
 
     def refresh(self) -> ProfileState:
         outputs = self.display.connected_outputs()
-        return ProfileState(outputs, create_current_profile(outputs),
-                            self.matching_profile(outputs))
+        state = ProfileState(outputs, create_current_profile(outputs), self.matching_profile(outputs))
+        logger.debug('Refreshed %d connected outputs; matching profile=%r',
+                     len(outputs), state.active.name if state.active else None)
+        return state
 
     def validate_name(self, name: str, *, excluding: str | None = None) -> str:
         """Normalize and validate a name without changing the saved profiles."""
@@ -99,6 +104,7 @@ class ProfileManager:
     def _save(self, profiles: list[Profile]) -> None:
         self.repository.save(profiles)
         self.profiles = profiles
+        logger.debug('Saved %d profiles', len(profiles))
 
     def _replace(self, index: int, profile: Profile) -> Profile:
         profiles = list(self.profiles)
@@ -113,23 +119,30 @@ class ProfileManager:
         # copied from an existing saved snapshot.
         profile = Profile(name, deepcopy(snapshot.settings), icon=icon, description=description)
         self._save([*self.profiles, profile])
+        logger.info('Created profile %r; id=%s', profile.name, profile.id)
         return profile
 
     def rename_profile(self, profile_id: str, new_name: str) -> Profile:
         index = self._index(profile_id)
         name = self.validate_name(new_name, excluding=profile_id)
-        return self._replace(index, replace(self.profiles[index], name=name))
+        profile = self._replace(index, replace(self.profiles[index], name=name))
+        logger.info('Renamed profile %s to %r', profile.id, profile.name)
+        return profile
 
     def update_profile(self, profile_id: str) -> Profile:
         """Replace only display settings with a fresh live snapshot."""
         index = self._index(profile_id)
         snapshot = create_current_profile(self.display.connected_outputs())
-        return self._replace(index, replace(self.profiles[index], settings=deepcopy(snapshot.settings)))
+        profile = self._replace(index, replace(self.profiles[index], settings=deepcopy(snapshot.settings)))
+        logger.info('Updated profile %r from Current; id=%s', profile.name, profile.id)
+        return profile
 
     def update_metadata(self, profile_id: str, *, icon: str | None,
                         description: str | None) -> Profile:
         index = self._index(profile_id)
-        return self._replace(index, replace(self.profiles[index], icon=icon, description=description))
+        profile = self._replace(index, replace(self.profiles[index], icon=icon, description=description))
+        logger.info('Updated profile metadata; id=%s', profile.id)
+        return profile
 
     def read_import(self, path: Path) -> Profile:
         return read_profile(path)
@@ -149,6 +162,7 @@ class ProfileManager:
             imported = replace(imported, id=new_id)
         imported = replace(imported, name=name)
         self._save([*self.profiles, imported])
+        logger.info('Imported profile %r; id=%s', imported.name, imported.id)
         return imported
 
     def export_profile(self, profile_id: str, path: Path, *, overwrite: bool = False) -> None:
@@ -161,18 +175,21 @@ class ProfileManager:
                     or (path.exists() and protected.exists() and path.samefile(protected))):
                 raise ValueError('Cannot export over the active profile repository, application state or user settings.')
         write_profile(path, profile, overwrite=overwrite)
+        logger.info('Exported profile %r; id=%s', profile.name, profile.id)
 
     def reorder_profiles(self, ordered_ids: list[str]) -> None:
         by_id = {p.id: p for p in self.profiles}
         if len(ordered_ids) != len(self.profiles) or set(ordered_ids) != set(by_id):
             raise ValueError('New order must contain each saved profile exactly once.')
         self._save([by_id[profile_id] for profile_id in ordered_ids])
+        logger.info('Reordered %d profiles', len(ordered_ids))
 
     def delete(self, profile_id: str) -> None:
         index = self._index(profile_id)
         profiles = list(self.profiles)
         del profiles[index]
         self._save(profiles)
+        logger.info('Deleted profile; id=%s', profile_id)
         if self.last_applied_profile_id == profile_id:
             self._remember(None)
 
