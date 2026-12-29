@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import fields, replace
 
-from ..models import DisplayMode, Output, OutputCapabilities, OutputSettings, Profile
+from ..models import DisplayMode, Output, OutputCapabilities, OutputSettings, DisplayConfiguration
 from ..services.preview_geometry import logical_size
 from ..models.display_state import DisplayAction, activation_plan, require_topology
 from ..models.mode_selection import resolve_mode
@@ -35,7 +35,7 @@ class DemoBackend:
     def outputs(self) -> list[Output]:
         return self.items
 
-    def apply(self, profile: Profile, *, expected_connected: set[str] | None = None) -> None:
+    def apply(self, profile: DisplayConfiguration, *, expected_connected: set[str] | None = None) -> None:
         require_topology(self.items, expected_connected)
         build_command(profile, self.items)
         actions = activation_plan(profile, self.items)

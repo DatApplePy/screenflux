@@ -6,7 +6,7 @@ import subprocess
 from time import monotonic
 
 from ..errors import DisplayError
-from ..models import Output, Profile
+from ..models import Output, DisplayConfiguration
 from ..models.display_state import connected_keys, require_topology
 from ..models.mode_selection import resolve_mode
 from .kscreen_command import build_command, verify_profile
@@ -73,7 +73,7 @@ class KScreenBackend:
                     raise
         raise AssertionError('unreachable')
 
-    def apply(self, profile: Profile, *, expected_connected: set[str] | None = None) -> None:
+    def apply(self, profile: DisplayConfiguration, *, expected_connected: set[str] | None = None) -> None:
         current = self.outputs()
         require_topology(current, expected_connected)
         command = build_command(profile, current)

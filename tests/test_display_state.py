@@ -26,14 +26,15 @@ class TestDisplayState(unittest.TestCase):
         self.assertIs(State.from_output(replace(output, connected=False)), State.DISCONNECTED)
         self.assertIs(State.from_output(None), State.DISCONNECTED)
 
-    def test_plan_covers_omitted_and_saved_disabled_outputs(self):
+    def test_plan_covers_omitted_connected_outputs(self):
         backend = DemoBackend()
         main, side, tv = backend.items
         profile = capture('Main', [main, tv])
-        tv.connected = False
         self.assertEqual(activation_plan(profile, backend.items), {
             main.key: Action.NO_OP, side.key: Action.DISABLE, tv.key: Action.NO_OP,
         })
+        tv.connected = False
+        self.assertNotIn(tv.key, activation_plan(profile, backend.items))
         self.assertTrue(can_apply(profile, backend.items))
         main.connected = False
         self.assertFalse(can_apply(profile, backend.items))

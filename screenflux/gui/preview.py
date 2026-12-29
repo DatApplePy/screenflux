@@ -6,7 +6,7 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import QWidget
 
-from ..models import Output, Profile
+from ..models import Output, DisplayConfiguration
 from ..services.preview_geometry import (
     PreviewDisplay,
     preview_displays,
@@ -77,7 +77,7 @@ class Preview(QWidget):
         self.setMinimumSize(500, 300)
         self.setAccessibleName('Display layout preview')
 
-    def set_profile(self, outputs: list[Output], profile: Profile | None):
+    def set_profile(self, outputs: list[Output], profile: DisplayConfiguration | None):
         self.outputs, self.profile = outputs, profile
         items = self.layout_items()
         names = {item.setting.key: item.setting.name for item in items}

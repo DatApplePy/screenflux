@@ -60,7 +60,7 @@ class TestProfileManagement(unittest.TestCase):
         self.assertEqual(updated.name, self.desk.name)
         self.assertEqual(updated.icon, self.desk.icon)
         self.assertEqual(updated.description, self.desk.description)
-        self.assertFalse(updated.settings[1].enabled)
+        self.assertEqual([s.name for s in updated.settings], ['DP-1'])
         self.assertTrue(self.desk.settings[1].enabled)
         self.assertEqual(self.repo.load(), [updated, self.tv])
 

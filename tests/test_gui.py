@@ -28,7 +28,7 @@ class TestGUI(unittest.TestCase):
     def test_reject_restores(self):
         backend=DemoBackend(); w=Window(DisplayService(backend), ProfileRepository(None))
         w.profiles = [capture("Only", backend.outputs())]
-        w.profiles[0].settings[1].enabled = False
+        del w.profiles[0].settings[1]
         w.rebuild(); w.show(); w.list.setCurrentIndex(w.list.model().index(1, 0))
         def reject():
             for widget in self.app.topLevelWidgets():
@@ -75,7 +75,7 @@ class TestGUI(unittest.TestCase):
             path = Path(d) / 'profiles.json'
             record = capture('Desk', backend.outputs()).to_dict()
             record['settings'][0]['properties']['brightness'] = '65%'
-            path.write_text(json.dumps({'schema_version': 2, 'profiles': [record]}))
+            path.write_text(json.dumps({'schema_version': 3, 'profiles': [record]}))
             raw = path.read_bytes()
             w = Window(DisplayService(backend), ProfileRepository(path), demo=True)
             self.addCleanup(w.close)
@@ -118,7 +118,7 @@ class TestGUI(unittest.TestCase):
         backend = DemoBackend()
         general = capture('General', backend.outputs())
         gaming = capture('Gaming', backend.outputs())
-        gaming.settings[1].enabled = False
+        del gaming.settings[1]
         with tempfile.TemporaryDirectory() as d:
             repo = ProfileRepository(Path(d) / 'profiles.json')
             repo.save([general, gaming])

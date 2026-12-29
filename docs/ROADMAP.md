@@ -197,6 +197,10 @@ keyboard workflow and on-demand process lifecycle.
   stderr/file logging, bounded rotation, runtime level changes, per-invocation
   override, backend and transaction diagnostics, consistent rollback failures.
 - [x] Verify logging from the real KDE session and the Settings UI manually.
+- [x] Separate active-only saved profiles from full Current and rollback
+  snapshots; migrate local schema 1/2 to 3 with an original-file backup and
+  support importing exchange version 1 into version 2.
+- [x] Verify profile migration, matching, switching and rollback on real hardware.
 - [ ] Investigate configurable popup placement (primary, active or cursor
   display) as the final implementation research task, with a reliable fallback
   if Wayland cannot honor placement. Expose only verified placement options.
@@ -217,6 +221,7 @@ keyboard workflow and on-demand process lifecycle.
 4. Quick Switcher presentation.
 5. KDE theme, HiDPI and fractional scaling.
 6. Logging and error handling.
+   - Inserted refactor: active-only profiles and full transient snapshots.
 7. Wayland placement proof of concept.
 8. Integration tests, review and release.
 

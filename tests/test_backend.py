@@ -133,9 +133,9 @@ class TestBackend(unittest.TestCase):
 
     def test_priority_swap_and_properties(self):
         profile = capture('Swap', self.outputs)
-        profile.settings[1].priority = 1
-        profile.settings[2].priority = 2
-        profile.settings[2].properties = replace(profile.settings[2].properties, brightness=.41,
+        profile.settings[0].priority = 1
+        profile.settings[1].priority = 2
+        profile.settings[1].properties = replace(profile.settings[1].properties, brightness=.41,
             hdr=True, dimming=.8, max_bpc=10, vrr_policy='never', icc_profile='')
         cmd = build_command(profile, self.outputs)
         self.assertLess(cmd.index('output.DP-2.priority.1'), cmd.index('output.DP-1.priority.2'))
@@ -144,9 +144,7 @@ class TestBackend(unittest.TestCase):
             self.assertIn('output.DP-1.' + arg, cmd)
 
     def test_restore_exact_duplicate_mode(self):
-        profile = capture('TV', self.outputs)
-        profile.settings[0].enabled = True
-        profile.settings[0].priority = 3
+        profile = capture('TV', [replace(self.outputs[0], enabled=True, priority=3), *self.outputs[1:]])
         cmd = build_command(profile, self.outputs)
         self.assertIn('output.HDMI-A-1.mode.2', cmd)
 
@@ -165,11 +163,11 @@ class TestBackend(unittest.TestCase):
 
     def test_invalid_capability_and_range(self):
         profile = capture('Test', self.outputs)
-        profile.settings[1].properties = replace(profile.settings[1].properties, hdr=True)
+        profile.settings[0].properties = replace(profile.settings[0].properties, hdr=True)
         with self.assertRaises(DisplayError):
             build_command(profile, self.outputs)
         profile = capture('Test', self.outputs)
-        profile.settings[2].properties = replace(profile.settings[2].properties, max_bpc=6)
+        profile.settings[1].properties = replace(profile.settings[1].properties, max_bpc=6)
         with self.assertRaises(DisplayError):
             build_command(profile, self.outputs)
 
@@ -215,9 +213,7 @@ class TestBackend(unittest.TestCase):
 
     def test_required_output_enabled_before_omitted_active_outputs_disabled(self):
         tv = self.outputs[0]
-        profile = capture('TV only', [tv])
-        profile.settings[0].enabled = True
-        profile.settings[0].priority = 1
+        profile = capture('TV only', [replace(tv, enabled=True, priority=1)])
         command = build_command(profile, self.outputs)
         self.assertLess(command.index('output.HDMI-A-1.enable'), command.index('output.DP-1.disable'))
         self.assertLess(command.index('output.HDMI-A-1.enable'), command.index('output.DP-2.disable'))
@@ -284,7 +280,7 @@ class TestBackend(unittest.TestCase):
         text = FIXTURE.replace('HDR: disabled', 'HDR: enabled\n        SDR brightness: 200 nits\n        SDR gamut wideness: 25%\n        Peak brightness: 500 nits, overridden with: 600 nits\n        Max average brightness: 250 nits\n        Min brightness: 0.1 nits, overridden with: 0.0123 nits\n        HDR color profile source: EDID\n        HDR ICC profile: none')
         outputs = parse_outputs(text)
         profile = capture('HDR settings', outputs)
-        s = profile.settings[2]
+        s = profile.settings[1]
         s.properties = replace(s.properties, sdr_gamut=.5, max_brightness_override=0,
                                min_brightness_override=-1, max_average_brightness_override=300)
         cmd = build_command(profile, outputs)
@@ -298,7 +294,7 @@ class TestBackend(unittest.TestCase):
             main = self.outputs[2]
             main.settings = replace(main.settings, max_bpc=10)
             profile = capture('ICC', self.outputs)
-            profile.settings[2].properties = replace(main.settings, icc_profile=str(path), color_profile_source='ICC', max_bpc=0)
+            profile.settings[1].properties = replace(main.settings, icc_profile=str(path), color_profile_source='ICC', max_bpc=0)
             cmd = build_command(profile, self.outputs)
             self.assertIn(f'output.DP-1.iccprofile.{path}', cmd)
             self.assertIn('output.DP-1.maxbpc.automatic', cmd)
@@ -307,7 +303,7 @@ class TestBackend(unittest.TestCase):
         main = self.outputs[2]
         main.settings = replace(main.settings, hdr=True, brightness=.65)
         profile = capture('Dim', self.outputs)
-        profile.settings[2].properties = replace(main.settings, hdr=False, brightness=0.0)
+        profile.settings[1].properties = replace(main.settings, hdr=False, brightness=0.0)
         cmd = build_command(profile, self.outputs)
         self.assertIn('output.DP-1.hdr.disable', cmd)
         self.assertIn('output.DP-1.brightness.0', cmd)

@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from uuid import uuid4
 
-from ..models import Profile, ProfileType
+from ..models import DisplayConfiguration, Profile
 from ..models.profile import validate_saved_profiles
-from ..services.profile_validation import decode_profile, validate_snapshot
+from ..services.profile_validation import decode_profile, validate_profile
 from ..storage import parse_json_strict, write_atomic
 
 CONFIG_HOME = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
 CONFIG = CONFIG_HOME / 'screenflux' / 'profiles.json'
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+logger = logging.getLogger(__name__)
+
+
+def migration_backup_path(path: Path) -> Path:
+    return path.with_name(path.name + '.pre-v3.bak')
 
 
 class ProfileRepository:
@@ -21,22 +27,41 @@ class ProfileRepository:
     def __init__(self, path: Path | None = CONFIG):
         self.path = path
 
+    @property
+    def migration_backup(self) -> Path | None:
+        return migration_backup_path(self.path) if self.path else None
+
     def load(self) -> list[Profile]:
-        profiles, needs_upgrade = self._read()
-        if needs_upgrade:
-            # The caller holds the shared ScreenFlux instance lock. Upgrade the
-            # current v0.4 file once, so identities are stable across launches.
+        profiles, legacy_raw = self._read()
+        if legacy_raw is not None:
+            # Application callers hold the shared instance lock. Keep a
+            # byte-for-byte recovery copy before replacing the validated store.
+            self._backup_legacy(legacy_raw)
             self._write(profiles)
+            logger.info('Migrated %d profiles to schema %d; backup=%s',
+                        len(profiles), SCHEMA_VERSION, self.migration_backup)
         return profiles
 
-    def _read(self) -> tuple[list[Profile], bool]:
+    def _backup_legacy(self, raw: bytes) -> None:
+        backup = self.migration_backup
+        if backup is None:
+            raise ValueError('A legacy profile store must have a path.')
+        if backup.exists():
+            if backup.read_bytes() != raw:
+                raise ValueError(f'Existing migration backup differs: {backup}. '
+                                 'Move it aside before upgrading.')
+            return
+        write_atomic(backup, raw, overwrite=False, prefix='.screenflux-store-')
+
+    def _read(self) -> tuple[list[Profile], bytes | None]:
         if self.path is None or not self.path.exists():
-            return [], False
-        data = parse_json_strict(self.path.read_bytes())
+            return [], None
+        raw = self.path.read_bytes()
+        data = parse_json_strict(raw)
         if not isinstance(data, dict):
             raise ValueError('Invalid profile file')
         version = data.get('schema_version')
-        if type(version) is not int or version not in (1, SCHEMA_VERSION):
+        if type(version) is not int or version not in (1, 2, SCHEMA_VERSION):
             raise ValueError('Unsupported profile schema; existing file will not be overwritten.')
         records = data['profiles']
         if not isinstance(records, list) or not all(isinstance(p, dict) for p in records):
@@ -47,18 +72,21 @@ class ProfileRepository:
             records = [dict(p, id=str(uuid4())) for p in records]
         # Preserve the local reader's optional-field defaults from v0.4;
         # exchanged profiles require complete records.
-        profiles = [decode_profile(p, allow_missing_optional=True) for p in records]
+        profiles = [decode_profile(p, legacy=version < SCHEMA_VERSION,
+                                   allow_missing_optional=version < SCHEMA_VERSION) for p in records]
         validate_saved_profiles(profiles)
-        return profiles, version == 1
+        return profiles, raw if version < SCHEMA_VERSION else None
 
-    def save(self, profiles: list[Profile]) -> None:
-        profiles = [p for p in profiles if p.kind == ProfileType.CUSTOM]
+    def save(self, profiles: list[DisplayConfiguration]) -> None:
+        profiles = [p for p in profiles if isinstance(p, Profile)]
         validate_saved_profiles(profiles)
         for profile in profiles:
-            validate_snapshot(profile)
+            validate_profile(profile)
         if self.path is None:
             return
-        self._read()  # refuse to overwrite corrupt or unsupported files
+        _, legacy_raw = self._read()  # refuse to overwrite corrupt or unsupported files
+        if legacy_raw is not None:
+            self._backup_legacy(legacy_raw)
         self._write(profiles)
 
     def _write(self, profiles: list[Profile]) -> None:

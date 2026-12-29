@@ -3,6 +3,7 @@ from enum import Enum, auto
 
 from ..errors import DisplayError
 from .output import Output
+from .display_snapshot import DisplayConfiguration
 from .profile import Profile
 
 
@@ -38,12 +39,14 @@ def connected_keys(outputs: list[Output]) -> set[str]:
     return {o.key for o in outputs if o.connected}
 
 
-def activation_plan(profile: Profile, outputs: list[Output]) -> dict[str, DisplayAction]:
+def activation_plan(profile: DisplayConfiguration, outputs: list[Output]) -> dict[str, DisplayAction]:
     """Validate topology and determine the activation action for every relevant output."""
     connected = {o.key: o for o in outputs if o.connected}
     saved = {s.key: s for s in profile.settings}
     if len(saved) != len(profile.settings) or len(connected) != sum(o.connected for o in outputs):
         raise DisplayError('Duplicate display identifiers.')
+    if isinstance(profile, Profile) and any(s.enabled is not True for s in saved.values()):
+        raise DisplayError('Saved profiles may only contain enabled displays.')
     if not any(s.enabled for s in saved.values()):
         raise DisplayError('No display would remain enabled.')
     actions = {}

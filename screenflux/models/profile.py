@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from typing import ClassVar
 from uuid import UUID, uuid4
 
 from .setting import Setting
@@ -9,25 +10,31 @@ from .profile_type import ProfileType
 
 @dataclass
 class Profile:
+    """Desired active displays; absence requests that an output be disabled."""
+
     name: str
     settings: list[Setting]
-    kind: ProfileType = ProfileType.CUSTOM
+    kind: ClassVar[ProfileType] = ProfileType.CUSTOM
     id: str | None = None
     icon: str | None = None
     description: str | None = None
 
     def __post_init__(self) -> None:
-        if self.kind == ProfileType.CURRENT:
-            if self.id is not None:
-                raise ValueError('Current cannot have a saved profile ID.')
-        elif self.id is None:
+        if any(s.enabled is not True for s in self.settings):
+            raise ValueError('Saved profiles may only contain enabled displays.')
+        if self.id is None:
             self.id = str(uuid4())
         else:
             validate_profile_id(self.id)
 
     def to_dict(self) -> dict:
+        # Membership represents activation; never silently serialize an
+        # invalid disabled record as an active one.
+        if any(s.enabled is not True for s in self.settings):
+            raise ValueError('Saved profiles may only contain enabled displays.')
         data = asdict(self)
-        data.pop("kind")  # The repository stores custom profiles only; Current is never persisted.
+        for setting in data['settings']:
+            del setting['enabled']
         return data
 
     @classmethod
@@ -36,7 +43,9 @@ class Profile:
         validate_profile_id(profile_id)
         if not isinstance(data['settings'], list):
             raise ValueError('Invalid profile settings.')
-        return cls(data['name'], [Setting.from_dict(s) for s in data['settings']],
+        if any(not isinstance(s, dict) or 'enabled' in s for s in data['settings']):
+            raise ValueError('Saved display records must not include an enabled field.')
+        return cls(data['name'], [Setting.from_dict({**s, 'enabled': True}) for s in data['settings']],
                    id=profile_id, icon=data.get('icon'), description=data.get('description'))
 
 

@@ -5,7 +5,7 @@ from screenflux.backends.demo import DemoBackend
 from screenflux.models import DisplayMode
 from screenflux.models.profile_diff import ChangeKind
 from screenflux.services.profile_diff_service import ProfileDiffService
-from screenflux.services.profile_service import capture, create_current_profile
+from screenflux.services.profile_service import capture, capture_snapshot
 
 
 class TestProfileDiff(unittest.TestCase):
@@ -16,7 +16,7 @@ class TestProfileDiff(unittest.TestCase):
 
     def compare(self):
         outputs = self.backend.outputs()
-        return self.service.compare(create_current_profile(outputs), self.target, outputs)
+        return self.service.compare(capture_snapshot(outputs), self.target, outputs)
 
     def changes(self, prop, key='demo-main'):
         return [c for c in self.compare() if c.property_name == prop and c.output_key == key]
@@ -56,21 +56,19 @@ class TestProfileDiff(unittest.TestCase):
         self.target.settings[0].mode = None
         self.assertEqual(self.changes('mode')[0].kind, ChangeKind.UNAVAILABLE)
 
-    def test_topology_missing_enabled_and_disabled_displays(self):
+    def test_topology_missing_required_and_omitted_displays(self):
         self.backend.items[0].connected = False
         self.backend.items[2].connected = False
         connection = {c.output_key: c for c in self.compare() if c.property_name == 'connection'}
         self.assertEqual(connection['demo-main'].kind, ChangeKind.UNAVAILABLE)
-        self.assertEqual(connection['demo-tv'].kind, ChangeKind.INFORMATIONAL)
+        self.assertNotIn('demo-tv', connection)
 
-    def test_live_only_inactive_display_is_informational(self):
-        self.target.settings.pop()
-        [change] = self.changes('connection', 'demo-tv')
-        self.assertEqual(change.kind, ChangeKind.INFORMATIONAL)
-        self.assertEqual(change.target_value, 'Not in profile')
+    def test_live_only_inactive_display_is_not_a_difference(self):
+        self.assertEqual(self.changes('connection', 'demo-tv'), [])
+        self.backend.items[-1].priority = 99
+        self.assertEqual(self.compare(), [])
 
     def test_live_only_active_display_will_be_disabled(self):
-        self.target.settings.pop()
         self.backend.items[-1].enabled = True
         [change] = [c for c in self.compare() if c.output_key == 'demo-tv']
         self.assertEqual(change.property_name, 'enabled')
@@ -79,13 +77,11 @@ class TestProfileDiff(unittest.TestCase):
         self.assertEqual(change.kind, ChangeKind.CHANGED)
         self.assertIn('not in this profile', change.reason)
 
-    def test_disabled_target_fields_are_informational(self):
-        self.target.settings[0].enabled = False
-        self.target.settings[0].properties = replace(self.target.settings[0].properties, brightness=.1)
-        self.target.settings[0].priority = 5
-        self.assertEqual(self.changes('enabled')[0].kind, ChangeKind.CHANGED)
-        self.assertEqual(self.changes('brightness')[0].kind, ChangeKind.INFORMATIONAL)
-        self.assertEqual(self.changes('priority')[0].kind, ChangeKind.INFORMATIONAL)
+    def test_omitted_active_output_has_only_activation_difference(self):
+        del self.target.settings[0]
+        changes = [c for c in self.compare() if c.output_key == 'demo-main']
+        self.assertEqual([c.property_name for c in changes], ['enabled'])
+        self.assertEqual(changes[0].kind, ChangeKind.CHANGED)
 
     def test_changed_optional_values_preserve_false_and_zero(self):
         s = self.target.settings[0]
@@ -164,7 +160,7 @@ class TestProfileDiff(unittest.TestCase):
         self.assertTrue(main.settings.ddc_ci_allowed)
         self.assertIsNone(main.settings.brightness)
         self.assertIn('brightness', main.capabilities.unsupported)
-        changes = self.service.compare(create_current_profile(broken), target, broken)
+        changes = self.service.compare(capture_snapshot(broken), target, broken)
         brightness = next(c for c in changes if c.output_name == 'DP-1' and c.property_name == 'brightness')
         self.assertEqual(brightness.kind, ChangeKind.UNAVAILABLE)
         self.assertAlmostEqual(brightness.target_value, .65)
@@ -173,7 +169,7 @@ class TestProfileDiff(unittest.TestCase):
             with self.assertRaisesRegex(DisplayError, 'brightness is no longer available'):
                 backend.apply(target)
             command.assert_not_called()
-        self.assertEqual(self.service.compare(create_current_profile(healthy), target, healthy), [])
+        self.assertEqual(self.service.compare(capture_snapshot(healthy), target, healthy), [])
 
 
 if __name__ == '__main__':

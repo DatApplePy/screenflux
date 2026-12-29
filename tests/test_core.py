@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 from screenflux.backends.demo import DemoBackend
 from screenflux.core.profile_manager import ProfileManager
-from screenflux.core.profile_matcher import matches_profile
+from screenflux.core.profile_matcher import matches_profile, matches_snapshot
 from screenflux.errors import DisplayError
 from screenflux.repositories.profile_repository import ProfileRepository
 from screenflux.services.display_service import DisplayService
-from screenflux.services.profile_service import capture
+from screenflux.services.profile_service import capture, capture_snapshot
 
 
 class TestCore(unittest.TestCase):
@@ -40,18 +40,19 @@ class TestCore(unittest.TestCase):
         # An omitted inactive output does not prevent an ordinary match.
         without_tv = capture('Without TV', self.backend.outputs()[:2])
         self.assertTrue(matches_profile(without_tv, self.backend.outputs()))
-        self.assertFalse(matches_profile(without_tv, self.backend.outputs(), require_exact_topology=True))
+        self.assertFalse(matches_snapshot(capture_snapshot(self.backend.outputs()[:2]), self.backend.outputs()))
         self.backend.items[-1].enabled = True
         self.assertFalse(matches_profile(without_tv, self.backend.outputs()))
         self.backend.items[-1].enabled = False
         self.backend.items[0].priority = 2
         self.assertFalse(matches_profile(p, self.backend.outputs()))
 
-    def test_match_accepts_missing_saved_disabled_output_only(self):
+    def test_match_accepts_missing_omitted_output_only(self):
         p = capture('General', self.backend.outputs())
+        original = capture_snapshot(self.backend.outputs())
         self.backend.items[-1].connected = False
         self.assertTrue(matches_profile(p, self.backend.outputs()))
-        self.assertFalse(matches_profile(p, self.backend.outputs(), require_exact_topology=True))
+        self.assertFalse(matches_snapshot(original, self.backend.outputs()))
         self.backend.items[-1].connected = True
         self.assertTrue(matches_profile(p, self.backend.outputs()))
         self.backend.items[-1].enabled = True
@@ -95,7 +96,7 @@ class TestCore(unittest.TestCase):
 
     def test_apply_and_rollback(self):
         p = capture('Gaming', self.backend.outputs())
-        p.settings[1].enabled = False
+        del p.settings[1]
         self.manager.create_profile(p, p.name)
         change = self.manager.prepare_switch(p)
         self.manager.apply(change)

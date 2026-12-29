@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from ..models import DisplayMode, Output, Profile, Setting
+from ..models import DisplayMode, Output, DisplayConfiguration, Setting
 
 # KScreen rotation enum values for quarter-turn transforms, including reflections.
 QUARTER_TURNS = {2, 8, 32, 128}
@@ -32,7 +32,7 @@ class PreviewDisplay:
     estimated: bool = False
 
 
-def preview_displays(profile: Profile | None, outputs: list[Output]) -> list[PreviewDisplay]:
+def preview_displays(profile: DisplayConfiguration | None, outputs: list[Output]) -> list[PreviewDisplay]:
     """Represent the desired displays, using live data only if a profile lacks a mode."""
     if profile is None:
         return []

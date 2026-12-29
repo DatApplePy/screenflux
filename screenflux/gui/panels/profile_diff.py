@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QHeaderView, QLabel,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from ...models import Output, Profile, ProfileType
+from ...models import DisplayConfiguration, DisplaySnapshot, Output, ProfileType
 from ...models.profile_diff import ChangeKind, PropertyChange
 from ...services.profile_diff_service import ProfileDiffService
 from ..widgets import ElidedLabel
@@ -49,7 +49,7 @@ class ProfileDiffPanel(QWidget):
         layout.addWidget(self.tree, 1)
         layout.addWidget(self.reason)
 
-    def set_profiles(self, current: Profile | None, target: Profile | None, outputs: list[Output]) -> None:
+    def set_profiles(self, current: DisplaySnapshot | None, target: DisplayConfiguration | None, outputs: list[Output]) -> None:
         self.changes = []
         self._before = {s.key: s for s in current.settings} if current else {}
         self._after = {s.key: s for s in target.settings} if target else {}

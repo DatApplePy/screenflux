@@ -25,9 +25,9 @@ Prerequisites: KDE Plasma 6, `kscreen`, `kcmshell6`, and Python with Qt bindings
 ## Quick Switcher
 
 - Hold Meta and press P to open the profile list, initially highlighting the
-  active saved profile. An unplugged display saved as disabled does not
-  prevent recognition of an otherwise matching profile, nor does an omitted
-  display that is currently disabled. Missing required displays or unexpected
+  active saved profile. An omitted display that is disconnected or currently
+  disabled does not prevent recognition of an otherwise matching profile.
+  Missing required displays or unexpected
   active displays prevent a match. When multiple saved profiles match, the
   last explicitly applied matching profile takes precedence over list order.
   If no saved profile matches, Current is shown first.
@@ -140,7 +140,7 @@ regression testing; simulated unit tests cannot establish them.
 - Drag a saved profile to reorder it, or select it and use Ctrl+Up / Ctrl+Down. Current remains pinned at the top. The saved order is shared with the Quick Switcher. Selection, opening a menu and reordering do not apply a profile; use Enter, double-click or Apply profile to apply.
 - The Profile Manager uses a Qt model/view list with theme icons (fallback if unavailable) and a separate active-profile indicator.
 - **Layout** previews the selected snapshot's own mode, rotation, scale and position. Mirrored displays are displayed separately and labeled.
-- **Properties** shows the recorded configuration of each output of the selected snapshot, including disabled outputs. The live connection label is separate from the recorded values. Unknown values are displayed as Not recorded; captured unsupported capabilities are distinguished.
+- **Properties** shows every recorded output of the selected configuration: only required active displays in a saved profile, and all connected displays (including disabled ones) in Current. The live connection label is separate from the recorded values. Unknown values are displayed as Not recorded; captured unsupported capabilities are distinguished.
 - **Diff** compares a saved profile against a fresh Current read when opened or when another saved profile is selected. Refresh also updates the comparison. Differences are grouped by output and classified as Changed, Unavailable / unknown or Informational (e.g. recorded-only properties). Select a row to see its explanation; informational differences can be hidden. Mode comparison uses current mode characteristics rather than assuming mode IDs are persistent. This is a read-only comparison, not a guarantee of applicability; final application still validates the live configuration.
 - **Apply profile** changes the active configuration using a single KScreen command and reads it back. If confirmation is enabled, confirm within the configured timeout (default 15 seconds) or ScreenFlux attempts rollback. Detected application failures and readback mismatches trigger rollback regardless of confirmation.
 - The demo cannot launch the real configurator. All demo changes are simulated.
@@ -163,14 +163,16 @@ a display configuration. Current cannot be exported or imported.
 ```json
 {
   "format": "screenflux-profile",
-  "version": 1,
+  "version": 2,
   "profile": { "...": "complete saved profile record" }
 }
 ```
 
-  Version 1 contains the full profile record, including display identities,
-  disabled outputs, exact modes and refresh rates, optional properties,
-  capabilities, UUID, icon and description. The local schema remains 2.
+  Version 2 contains only the required active displays, with their identities,
+  exact modes and refresh rates, optional properties and capabilities, plus
+  the profile UUID, icon and description. Membership implies activation; no
+  per-display enabled flag is written. Version 1 exports are validated and
+  converted on import without modifying the source file. The local schema is 3.
   The example above is illustrative, not an importable profile.
 - Import rejects invalid or unsupported exchange files, including malformed
   types, duplicate JSON keys, invalid modes, rotations, property values,
@@ -198,16 +200,18 @@ not recorded in the profile is implicitly disabled; an already inactive
 one requires no action. The profile only requires its enabled displays to be
 connected, and at least one display must be enabled.
 
-| Live state / Saved state | Enabled | Disabled | Omitted |
-| --- | --- | --- | --- |
-| Active | No-op | Disable | Disable |
-| Inactive | Enable | No-op | No-op |
-| Disconnected | Error | No-op | No-op |
+| Live state / Saved state | Required (present) | Omitted |
+| --- | --- | --- |
+| Active | No-op | Disable |
+| Inactive | Enable | No-op |
+| Disconnected | Error | No-op |
 
 This decision table is shared by applicability, active-profile matching,
 Diff, command generation and readback. Diff reports an omitted active output
-as a pending disable and an omitted inactive output as informational. Matching
-still compares active display properties. The repository format is unchanged.
+as a pending disable; omitted inactive or disconnected outputs need no action
+and produce no difference. Matching still compares active display properties.
+Current and rollback snapshots retain explicit enabled/disabled states and the
+full connected topology; they are not saved profiles.
 
 A topology change during Quick Switcher selection or between capturing the
 transaction and applying it cancels the switch. Readback checks the actual
@@ -218,7 +222,7 @@ without preventing rollback.
 
 ### Recorded configuration
 
-Each connected output is captured, including disabled ones. The saved fields include activation, priority, mode, position, scale, rotation, mirror source UUID, and supported optional properties:
+Current captures each connected output, including disabled ones. Saving or updating a profile projects that snapshot onto its active outputs only. The saved fields include priority, mode, position, scale, rotation, mirror source UUID, and supported optional properties:
 
 - Overscan, VRR policy, RGB range, HDR, WCG
 - SDR and HDR ICC profile paths and color profile sources
@@ -228,13 +232,13 @@ Each connected output is captured, including disabled ones. The saved fields inc
 
 Missing/unsupported values are represented by `null`, distinct from false, zero or automatic; the captured supported/unsupported capability lists retain the available capability information. Brightness and other percentage fields are limited by the CLI's integer-percent setters. Auto-brightness controls brightness when enabled. ICC paths refer to existing files; profiles do not copy those files.
 
-The application restores active output settings and the enabled/disabled states. Inactive outputs' other properties and priorities are recorded but are not forced while disabled, since KDE may retain or recompute them on enable. Custom mode definitions and followPreferredMode are recorded, not recreated or changed; configure them in KDE if needed. The CLI may hide HDR-only values when HDR is off, so rollback cannot guarantee restoration of hidden values if those were changed while enabling HDR. Hardware capability and priority behavior require live testing, especially HDR/mirroring. A failed readback is treated as an application error.
+The application restores active output settings and disables connected outputs omitted from a saved profile. Inactive outputs' properties and priorities are not persisted in profiles or forced while disabled, since KDE may retain or recompute them on enable. Full transient rollback snapshots still capture those properties. Custom mode definitions and followPreferredMode are recorded, not recreated or changed; configure them in KDE if needed. The CLI may hide HDR-only values when HDR is off, so rollback cannot guarantee restoration of hidden values if those were changed while enabling HDR. Hardware capability and priority behavior require live testing, especially HDR/mirroring. A failed readback is treated as an application error.
 
 ## Storage
 
-Profiles live in `${XDG_CONFIG_HOME:-$HOME/.config}/screenflux/profiles.json`. If the file does not exist, ScreenFlux starts without saved profiles. Version 0.5.0 uses `schema_version: 2`, with a persistent UUID, optional icon and description per saved profile. Current remains virtual and has no saved ID. Profile order is the order of the JSON array.
+Profiles live in `${XDG_CONFIG_HOME:-$HOME/.config}/screenflux/profiles.json`. If the file does not exist, ScreenFlux starts without saved profiles. Version 0.6.0 uses `schema_version: 3`, with a persistent UUID, optional icon and description per saved profile. Current remains virtual and has no saved ID. Profile order is the order of the JSON array.
 
-A valid v0.4.0 schema-1 file is upgraded atomically on first load, assigning each saved profile a UUID once. The existing ScreenFlux path is unchanged; unversioned configurations and the former ScreenSwitch path are not supported. Invalid files (including conflicting case-insensitive profile names, malformed nested display fields, duplicate JSON keys or non-finite numbers) are not overwritten. Local and exported snapshots share intrinsic data validation. Back up `profiles.json` before upgrading if you need to return to v0.4.0: the older version cannot read schema 2. Writes use uniquely named private temporary files, flush the file data, and atomically replace the store. A failed write does not update the in-memory collection.
+Valid schema-1 and schema-2 stores are upgraded atomically on first load. Schema 1 receives UUIDs; existing schema-2 UUIDs, names, order, metadata and active settings are preserved. Disabled records and the explicit enabled flag are removed from the stored profiles. The original file is copied byte-for-byte to `profiles.json.pre-v3.bak` before replacement. An existing differing backup blocks migration until it is moved aside. The existing ScreenFlux path is unchanged; unversioned configurations and the former ScreenSwitch path are not supported. Invalid files (including conflicting case-insensitive profile names, malformed nested display fields, duplicate JSON keys or non-finite numbers) are not overwritten. Local and exported profiles share intrinsic data validation. Older releases cannot read schema 3; retain the backup if a downgrade is needed. Writes use uniquely named private temporary files, flush the file data, and atomically replace the store. A failed write does not update the in-memory collection.
 
 ### Last applied profile
 
@@ -258,7 +262,7 @@ management; a stale UUID that no longer exists in the repository is cleared; an 
 explicit apply. A failed state write is reported without reverting an accepted
 display configuration. The in-memory preference remains usable until exit and
 a subsequent explicit apply can retry the write. Demo mode stores the preference
-only in memory. The profile schema and exchange format are unchanged.
+only in memory. The state file format is independent of the profile schema and exchange format.
 
 ### Settings
 
@@ -312,7 +316,7 @@ screenflux/
 ├── integrations/               # shared lock and Quick Switcher IPC launcher
 ├── shortcut_probe.py            # isolated keyboard/focus experiment
 ├── models/                      # Output, DisplayMode, OutputCapabilities,
-│                                # OutputSettings, Setting, Profile
+│                                # OutputSettings, Setting, Profile, DisplaySnapshot
 ├── backends/
 │   ├── kscreen_parser.py         # text + JSON parsing and consistency checking
 │   ├── kscreen_command.py        # mode resolution, CLI encoding and readback

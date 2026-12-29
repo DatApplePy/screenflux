@@ -1,7 +1,7 @@
 import json
 import unittest
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -12,7 +12,7 @@ from screenflux.core.profile_manager import ProfileManager
 from screenflux.repositories.profile_repository import ProfileRepository
 from screenflux.services.display_service import DisplayService
 from screenflux.services.profile_exchange import FORMAT, MAX_BYTES, VERSION, read_profile, write_profile
-from screenflux.services.profile_service import capture, create_current_profile
+from screenflux.services.profile_service import capture, capture_snapshot
 
 
 class TestProfileExchange(unittest.TestCase):
@@ -42,6 +42,34 @@ class TestProfileExchange(unittest.TestCase):
         self.assertEqual(read_profile(self.path).settings[0].mode.refresh_rate, 165.0800018)
         self.assertIn('Éjszakai', self.path.read_text())
         self.assertNotIn('profiles', self.payload)
+
+    def test_v1_exchange_import_drops_disabled_records_without_rewriting_source(self):
+        legacy = self.profile.to_dict()
+        legacy['settings'] = [asdict(s) for s in capture_snapshot(self.backend.outputs()).settings]
+        self.write({'format': FORMAT, 'version': 1, 'profile': legacy})
+        raw = self.path.read_bytes()
+        self.assertEqual(read_profile(self.path), self.profile)
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.assertEqual(len(read_profile(self.path).settings), 2)
+        write_profile(self.path, read_profile(self.path), overwrite=True)
+        record = json.loads(self.path.read_text())
+        self.assertEqual(record['version'], 2)
+        self.assertTrue(all('enabled' not in s for s in record['profile']['settings']))
+
+    def test_legacy_exchange_rejects_required_mirror_to_disabled_output(self):
+        legacy = self.profile.to_dict()
+        legacy['settings'] = [asdict(s) for s in capture_snapshot(self.backend.outputs()).settings]
+        legacy['settings'][0]['mirror_key'] = 'demo-tv'
+        self.write({'format': FORMAT, 'version': 1, 'profile': legacy})
+        with self.assertRaisesRegex(ValueError, 'mirror source'):
+            read_profile(self.path)
+
+    def test_migration_backup_is_protected_from_export(self):
+        backup = self.repo.migration_backup
+        backup.write_bytes(b'original')
+        with self.assertRaises(ValueError):
+            self.manager.export_profile(self.profile.id, backup, overwrite=True)
+        self.assertEqual(backup.read_bytes(), b'original')
 
     def test_real_fixture_roundtrip(self):
         fixtures = Path(__file__).parent / 'fixtures'
@@ -81,7 +109,7 @@ class TestProfileExchange(unittest.TestCase):
         self.assertEqual(self.repo.load(), [self.profile, imported])
 
     def test_rejects_bad_envelopes(self):
-        for payload in ({}, [], dict(self.payload, version=True), dict(self.payload, version=2),
+        for payload in ({}, [], dict(self.payload, version=True), dict(self.payload, version=99),
                         dict(self.payload, format='other'), {'schema_version': 2, 'profiles': []},
                         dict(self.payload, extra='unknown')):
             with self.subTest(payload=payload):
@@ -124,7 +152,7 @@ class TestProfileExchange(unittest.TestCase):
             lambda s: s.append(deepcopy(s[0])),
             lambda s: [v.update(enabled=False) for v in s],
             lambda s: s[0].update(mirror_key=s[0]['key']),
-            lambda s: s[0].update(mirror_key=s[2]['key']),
+            lambda s: s[0].update(mirror_key='demo-tv'),
             lambda s: (s[0].update(mirror_key=s[1]['key']), s[1].update(mirror_key=s[0]['key'])),
         ):
             payload = deepcopy(self.payload)
@@ -187,7 +215,7 @@ class TestProfileExchange(unittest.TestCase):
         self.assertFalse(list(self.root.glob('.screenflux-*')))
 
     def test_current_and_invalid_profile_cannot_export_or_import(self):
-        current = create_current_profile(self.backend.outputs())
+        current = capture_snapshot(self.backend.outputs())
         for profile in (current, replace(self.profile, settings=[])):
             with self.assertRaises(ValueError):
                 write_profile(self.path, profile, overwrite=True)

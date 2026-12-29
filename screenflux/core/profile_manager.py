@@ -1,22 +1,21 @@
 from __future__ import annotations
 
 import logging
-from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
 from ..errors import DisplayError
-from ..models import Output, Profile, ProfileType
+from ..models import DisplayConfiguration, DisplaySnapshot, Output, Profile, ProfileType
 from ..models.profile import normalize_profile_name
-from ..repositories.profile_repository import CONFIG, ProfileRepository
+from ..repositories.profile_repository import CONFIG, ProfileRepository, migration_backup_path
 from ..repositories.state_repository import STATE, StateRepository, state_path_for
 from ..repositories.settings_repository import SETTINGS, settings_path_for
 from ..services.display_service import DisplayChange, DisplayService
-from ..services.profile_service import can_apply, create_current_profile
+from ..services.profile_service import active_settings, can_apply, capture_snapshot
 from ..services.profile_exchange import read_profile, write_profile
-from ..services.profile_validation import validate_snapshot
-from .profile_matcher import find_matching_profile, matches_profile
+from ..services.profile_validation import validate_profile
+from .profile_matcher import find_matching_profile, matches_profile, matches_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +23,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ProfileState:
     outputs: list[Output]
-    current: Profile
+    current: DisplaySnapshot
     active: Profile | None
 
 
@@ -82,7 +81,7 @@ class ProfileManager:
 
     def refresh(self) -> ProfileState:
         outputs = self.display.connected_outputs()
-        state = ProfileState(outputs, create_current_profile(outputs), self.matching_profile(outputs))
+        state = ProfileState(outputs, capture_snapshot(outputs), self.matching_profile(outputs))
         logger.debug('Refreshed %d connected outputs; matching profile=%r',
                      len(outputs), state.active.name if state.active else None)
         return state
@@ -112,12 +111,12 @@ class ProfileManager:
         self._save(profiles)
         return profile
 
-    def create_profile(self, snapshot: Profile, name: str, *, icon: str | None = None,
+    def create_profile(self, snapshot: DisplayConfiguration, name: str, *, icon: str | None = None,
                        description: str | None = None) -> Profile:
         name = self.validate_name(name)
         # A newly created profile receives its own identity, even when it is
         # copied from an existing saved snapshot.
-        profile = Profile(name, deepcopy(snapshot.settings), icon=icon, description=description)
+        profile = Profile(name, active_settings(snapshot), icon=icon, description=description)
         self._save([*self.profiles, profile])
         logger.info('Created profile %r; id=%s', profile.name, profile.id)
         return profile
@@ -132,8 +131,8 @@ class ProfileManager:
     def update_profile(self, profile_id: str) -> Profile:
         """Replace only display settings with a fresh live snapshot."""
         index = self._index(profile_id)
-        snapshot = create_current_profile(self.display.connected_outputs())
-        profile = self._replace(index, replace(self.profiles[index], settings=deepcopy(snapshot.settings)))
+        snapshot = capture_snapshot(self.display.connected_outputs())
+        profile = self._replace(index, replace(self.profiles[index], settings=active_settings(snapshot)))
         logger.info('Updated profile %r from Current; id=%s', profile.name, profile.id)
         return profile
 
@@ -151,7 +150,7 @@ class ProfileManager:
         return any(p.id == profile_id for p in self.profiles)
 
     def import_profile(self, profile: Profile, name: str, *, as_copy: bool = False) -> Profile:
-        imported = validate_snapshot(profile)
+        imported = validate_profile(profile)
         name = self.validate_name(name)
         if self.has_profile_id(imported.id) and not as_copy:
             raise ValueError('Profile UUID already exists; import explicitly as a copy.')
@@ -169,8 +168,8 @@ class ProfileManager:
         profile = self.profiles[self._index(profile_id)]
         # Also protect the real store when demo mode uses an in-memory repository.
         store = self.repository.path or CONFIG
-        for protected in (store, store.with_suffix('.tmp'), self.state_repository.path or STATE,
-                          settings_path_for(self.repository.path) or SETTINGS):
+        for protected in (store, store.with_suffix('.tmp'), migration_backup_path(store),
+                          self.state_repository.path or STATE, settings_path_for(self.repository.path) or SETTINGS):
             if (path.resolve() == protected.resolve()
                     or (path.exists() and protected.exists() and path.samefile(protected))):
                 raise ValueError('Cannot export over the active profile repository, application state or user settings.')
@@ -193,13 +192,12 @@ class ProfileManager:
         if self.last_applied_profile_id == profile_id:
             self._remember(None)
 
-    def prepare_switch(self, target: Profile, original: Profile | None = None) -> DisplayChange | None:
+    def prepare_switch(self, target: Profile, original: DisplaySnapshot | None = None) -> DisplayChange | None:
         """Prepare an explicit selection; reject stale Quick Switcher sessions."""
         outputs = self.display.connected_outputs()
-        current = create_current_profile(outputs)
+        current = capture_snapshot(outputs)
         if original is not None:
-            baseline = replace(original, kind=ProfileType.CUSTOM)
-            if not matches_profile(baseline, outputs, require_exact_topology=True):
+            if not matches_snapshot(original, outputs):
                 raise DisplayError('Display configuration changed while selecting; open Quick Switcher again.')
         if not can_apply(target, outputs):
             raise DisplayError('Profile is not applicable to the connected displays.')

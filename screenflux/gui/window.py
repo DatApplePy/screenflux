@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 from ..core.profile_manager import ProfileManager
 from ..core.switch_transaction import RollbackError, SwitchResult, commit_switch
 from ..errors import DisplayError
-from ..models import Output, Profile, ProfileType
+from ..models import DisplayConfiguration, DisplaySnapshot, Output, Profile, ProfileType
 from ..models.settings import Settings
 from ..repositories.profile_repository import ProfileRepository
 from ..repositories.settings_repository import SettingsRepository, settings_path_for
@@ -58,7 +58,7 @@ class Window(QDialog):
         self.settings_repository = SettingsRepository(
             None if demo else settings_path_for(repository.path))
         self.outputs: list[Output] = []
-        self.current: Profile | None = None
+        self.current: DisplaySnapshot | None = None
         self.storage_available = True
         self.configurator_busy = False
         self.launcher = launcher if launcher is not None else (None if demo else DisplayConfiguratorLauncher(self))
@@ -246,7 +246,7 @@ class Window(QDialog):
         if index.isValid():
             self.list.setCurrentIndex(index)
 
-    def selected(self) -> Profile | None:
+    def selected(self) -> DisplayConfiguration | None:
         return self.list.profile_model.profile_at(self.list.currentIndex())
 
     def _profile_selection_changed(self, *_):

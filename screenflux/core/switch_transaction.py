@@ -4,7 +4,7 @@ from collections.abc import Callable
 from enum import Enum, auto
 
 from ..errors import DisplayError
-from ..models import Profile
+from ..models import DisplaySnapshot, Profile
 from ..services.display_service import DisplayChange
 from .profile_manager import ProfileManager
 
@@ -34,7 +34,7 @@ def _restore(manager: ProfileManager, change: DisplayChange, cause: Exception | 
     logger.info('Previous configuration restored')
 
 
-def commit_switch(manager: ProfileManager, target: Profile, original: Profile | None,
+def commit_switch(manager: ProfileManager, target: Profile, original: DisplaySnapshot | None,
                   confirm: Callable[[], bool] | None) -> SwitchResult:
     """Apply and verify; None skips user confirmation only, never failure recovery."""
     logger.info('Switch requested: profile=%r; id=%s', target.name, target.id)

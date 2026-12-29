@@ -6,18 +6,18 @@ from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QLabel,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from ...models import Profile, ProfileType
+from ...models import DisplayConfiguration, ProfileType
 from ...services.preview_geometry import logical_size
 from ..widgets import ElidedLabel
 from .property_format import PROPERTY_GROUPS, format_value, property_label
 
 
 class PropertiesPanel(QWidget):
-    """Show the selected snapshot, including its disabled/disconnected records."""
+    """Show the selected profile or the complete live snapshot."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.profile: Profile | None = None
+        self.profile: DisplayConfiguration | None = None
         self.connected_keys: set[str] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 0)
@@ -41,14 +41,16 @@ class PropertiesPanel(QWidget):
         layout.addWidget(self.tree, 1)
         self.output_selector.currentIndexChanged.connect(self._show_output)
 
-    def set_profile(self, profile: Profile | None, connected_keys: set[str] | None) -> None:
+    def set_profile(self, profile: DisplayConfiguration | None, connected_keys: set[str] | None) -> None:
         previous_key = self.output_selector.currentData()
         self.profile, self.connected_keys = profile, connected_keys
         with QSignalBlocker(self.output_selector):
             self.output_selector.clear()
             if profile:
                 for s in profile.settings:
-                    self.output_selector.addItem(f'{s.name} — {"Enabled" if s.enabled else "Disabled"}', s.key)
+                    label = (f'{s.name} — {"Enabled" if s.enabled else "Disabled"}'
+                             if profile.kind == ProfileType.CURRENT else s.name)
+                    self.output_selector.addItem(label, s.key)
             index = self.output_selector.findData(previous_key)
             if index >= 0:
                 self.output_selector.setCurrentIndex(index)
@@ -83,7 +85,8 @@ class PropertiesPanel(QWidget):
         names = {item.key: item.name for item in self.profile.settings}
         live_connection = ('Live connection unknown' if self.connected_keys is None else
                            'Currently connected' if s.key in self.connected_keys else 'Currently disconnected')
-        state = 'Enabled in snapshot' if s.enabled else 'Disabled in snapshot (other settings are not forced on apply)'
+        state = ('Required by profile' if self.profile.kind != ProfileType.CURRENT else
+                 'Currently enabled' if s.enabled else 'Currently disabled')
         self.connection.setText(f'{state} · {live_connection}')
         mode = s.mode
 

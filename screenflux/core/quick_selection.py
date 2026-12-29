@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from ..models import Profile
+from ..models import DisplayConfiguration, Profile
 from ..services.profile_service import can_apply
 from .profile_manager import ProfileState
 
@@ -16,7 +16,7 @@ class SelectionPhase(Enum):
 @dataclass(frozen=True)
 class QuickEntry:
     """A saved-order presentation row; None is never a navigation target."""
-    profile: Profile
+    profile: DisplayConfiguration
     selection_index: int | None
 
 
@@ -25,7 +25,7 @@ class QuickSelection:
 
     def __init__(self, state: ProfileState, profiles: list[Profile]):
         self.original = state.current
-        self.profiles = [p for p in profiles if can_apply(p, state.outputs)]
+        self.profiles: list[DisplayConfiguration] = [p for p in profiles if can_apply(p, state.outputs)]
         if state.active is not None and state.active in self.profiles:
             self.initial_index = self.profiles.index(state.active)
         else:
@@ -52,7 +52,7 @@ class QuickSelection:
         if self.phase is SelectionPhase.SELECTING and self.index != self.initial_index:
             target = self.profiles[self.index]
         self.phase = SelectionPhase.FINISHED
-        return target
+        return target if isinstance(target, Profile) else None
 
     def cancel(self) -> None:
         self.phase = SelectionPhase.FINISHED

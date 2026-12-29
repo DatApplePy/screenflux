@@ -5,7 +5,7 @@ import math
 import re
 from dataclasses import asdict, fields
 
-from ..models import DisplayMode, OutputCapabilities, OutputSettings, Profile, ProfileType, Setting
+from ..models import DisplayMode, OutputCapabilities, OutputSettings, Profile, Setting
 from ..models.comparison import PERCENT
 from ..models.display_constraints import BOOLEAN_PROPERTIES, PROPERTY_CHOICES, INTEGER_BOUNDS, ROTATIONS
 from ..models.profile import validate_saved_profiles
@@ -148,8 +148,8 @@ def _with_optional_defaults(data: dict) -> dict:
     return {**data, 'settings': settings}
 
 
-def decode_profile(data: dict, *, allow_missing_optional: bool = False) -> Profile:
-    """Validate intrinsic snapshot data without requiring the original monitors."""
+def decode_profile(data: dict, *, legacy: bool = False, allow_missing_optional: bool = False) -> Profile:
+    """Validate all records before dropping legacy disabled outputs."""
     if allow_missing_optional and isinstance(data, dict):
         data = _with_optional_defaults(data)
     require_fields(data, {'id', 'name', 'icon', 'description', 'settings'}, 'profile')
@@ -159,6 +159,12 @@ def decode_profile(data: dict, *, allow_missing_optional: bool = False) -> Profi
     settings = data['settings']
     if not isinstance(settings, list) or not 1 <= len(settings) <= MAX_OUTPUTS:
         raise ValueError('Invalid number of saved displays.')
+    if not legacy:
+        # The new format makes activation implicit. Reject explicit flags,
+        # including false, rather than silently accepting ambiguous records.
+        for setting in settings:
+            require_fields(setting, _field_names(Setting) - {'enabled'}, 'display')
+        settings = [{**setting, 'enabled': True} for setting in settings]
     for setting in settings:
         _validate_output(setting)
     by_key = {s['key']: s for s in settings}
@@ -171,12 +177,16 @@ def decode_profile(data: dict, *, allow_missing_optional: bool = False) -> Profi
             source = by_key.get(s['mirror_key'])
             if source is None or not source['enabled'] or source['mirror_key']:
                 raise ValueError('Invalid mirror source.')
-    profile = Profile.from_dict(data)
+    canonical = {**data, 'settings': [
+        {key: value for key, value in setting.items() if key != 'enabled'}
+        for setting in settings if setting['enabled']
+    ]}
+    profile = Profile.from_dict(canonical)
     validate_saved_profiles([profile])
     return profile
 
 
-def validate_snapshot(profile: Profile) -> Profile:
-    if profile.kind != ProfileType.CUSTOM:
+def validate_profile(profile: Profile) -> Profile:
+    if not isinstance(profile, Profile):
         raise ValueError('Only saved profiles can be persisted or exchanged.')
     return decode_profile(profile.to_dict())

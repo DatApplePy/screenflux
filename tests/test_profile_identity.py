@@ -75,7 +75,7 @@ class TestProfileIdentity(unittest.TestCase):
         self.backend.items[-1].connected = False
         self.without_tv = capture('Without TV', self.backend.items)
         self.gaming = capture('Gaming', self.backend.items)
-        self.gaming.settings[1].enabled = False
+        del self.gaming.settings[1]
         self.repo.save([self.development, self.without_tv, self.gaming])
         self.manager = self.restart()
         self.path = self.root / 'state.json'

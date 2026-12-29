@@ -1,13 +1,22 @@
 import json
 import tempfile
 import unittest
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
 from screenflux.backends.demo import DemoBackend
 from screenflux.repositories.profile_repository import ProfileRepository, SCHEMA_VERSION
-from screenflux.services.profile_service import capture, create_current_profile
+from screenflux.services.profile_service import capture, capture_snapshot
+
+
+def legacy_record(profile):
+    record = profile.to_dict()
+    record['settings'] = [asdict(s) for s in profile.settings]
+    record['settings'] += [asdict(s) for s in capture_snapshot(DemoBackend().outputs()).settings
+                           if not s.enabled and s.key not in {item.key for item in profile.settings}]
+    return record
 
 
 class TestRepository(unittest.TestCase):
@@ -17,7 +26,7 @@ class TestRepository(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'profiles.json'
             repo = ProfileRepository(path)
-            repo.save([profile, create_current_profile(outputs)])
+            repo.save([profile, capture_snapshot(outputs)])
             self.assertEqual(repo.load(), [profile])
             self.assertEqual(json.loads(path.read_text())['schema_version'], SCHEMA_VERSION)
             self.assertFalse(path.with_suffix('.tmp').exists())
@@ -78,7 +87,7 @@ class TestRepository(unittest.TestCase):
 
     def test_v1_upgraded_once_preserves_profiles_and_order(self):
         profiles = [capture(n, DemoBackend().outputs()) for n in ('Desk', 'TV')]
-        records = [p.to_dict() for p in profiles]
+        records = [legacy_record(p) for p in profiles]
         for record in records:
             for key in ('id', 'icon', 'description'):
                 del record[key]
@@ -95,8 +104,81 @@ class TestRepository(unittest.TestCase):
             self.assertEqual(ProfileRepository(path).load(), first)
             self.assertEqual(path.read_bytes(), raw)
 
-    def test_failed_upgrade_leaves_original_file_intact(self):
+    def test_v2_migration_preserves_active_settings_identity_order_and_backup(self):
+        from screenflux.core.profile_manager import ProfileManager
+        from screenflux.repositories.state_repository import StateRepository
+        from screenflux.services.display_service import DisplayService
+
+        backend = DemoBackend()
+        backend.items[0].settings = replace(backend.items[0].settings, brightness=.73)
+        profiles = [capture(n, backend.outputs()) for n in ('Development', 'Equivalent')]
+        profiles[0].icon = 'computer'
+        profiles[1].description = 'Keep my identity'
+        records = [legacy_record(p) for p in profiles]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'profiles.json'
+            raw = json.dumps({'schema_version': 2, 'profiles': records}).encode()
+            path.write_bytes(raw)
+            repo = ProfileRepository(path)
+            state = StateRepository(path.with_name('state.json'))
+            state.save(profiles[1].id)
+            state_raw = state.path.read_bytes()
+            manager = ProfileManager(DisplayService(backend), repo)
+            self.assertEqual(manager.load(), profiles)
+            self.assertEqual(manager.refresh().active, profiles[1])
+            self.assertEqual(state.path.read_bytes(), state_raw)
+            self.assertEqual(repo.migration_backup.read_bytes(), raw)
+            migrated = json.loads(path.read_text())
+            self.assertEqual(migrated['schema_version'], 3)
+            self.assertEqual(migrated['profiles'], json.loads(json.dumps([p.to_dict() for p in profiles])))
+            self.assertTrue(all('enabled' not in s for p in migrated['profiles'] for s in p['settings']))
+            self.assertEqual([len(p['settings']) for p in migrated['profiles']], [2, 2])
+            new_raw = path.read_bytes()
+            self.assertEqual(repo.load(), profiles)
+            self.assertEqual(path.read_bytes(), new_raw)
+            self.assertEqual(repo.migration_backup.read_bytes(), raw)
+
+    def test_legacy_corrupt_disabled_record_is_not_silently_discarded(self):
+        record = legacy_record(capture('Desk', DemoBackend().outputs()))
+        record['settings'][-1]['properties']['brightness'] = 'invalid'
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'profiles.json'
+            raw = json.dumps({'schema_version': 2, 'profiles': [record]})
+            path.write_text(raw)
+            repo = ProfileRepository(path)
+            with self.assertRaisesRegex(ValueError, 'brightness'):
+                repo.load()
+            self.assertEqual(path.read_text(), raw)
+            self.assertFalse(repo.migration_backup.exists())
+
+    def test_conflicting_migration_backup_is_never_overwritten(self):
+        record = legacy_record(capture('Desk', DemoBackend().outputs()))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'profiles.json'
+            raw = json.dumps({'schema_version': 2, 'profiles': [record]})
+            path.write_text(raw)
+            repo = ProfileRepository(path)
+            repo.migration_backup.write_bytes(b'other backup')
+            with self.assertRaisesRegex(ValueError, 'backup differs'):
+                repo.load()
+            self.assertEqual(path.read_text(), raw)
+            self.assertEqual(repo.migration_backup.read_bytes(), b'other backup')
+
+    def test_new_schema_rejects_explicit_activation_flag(self):
         record = capture('Desk', DemoBackend().outputs()).to_dict()
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'profiles.json'
+            for flag in (True, False, 1):
+                with self.subTest(flag=flag):
+                    record['settings'][0]['enabled'] = flag
+                    raw = json.dumps({'schema_version': 3, 'profiles': [record]})
+                    path.write_text(raw)
+                    with self.assertRaises(ValueError):
+                        ProfileRepository(path).load()
+                    self.assertEqual(path.read_text(), raw)
+
+    def test_failed_upgrade_leaves_original_file_intact(self):
+        record = legacy_record(capture('Desk', DemoBackend().outputs()))
         del record['id']
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'profiles.json'
@@ -107,6 +189,9 @@ class TestRepository(unittest.TestCase):
                     ProfileRepository(path).load()
             self.assertEqual(path.read_text(), raw)
             self.assertFalse(path.with_suffix('.tmp').exists())
+            self.assertEqual(ProfileRepository(path).migration_backup.read_text(), raw)
+            # Retrying the failed upgrade reuses the original matching backup.
+            self.assertEqual(len(ProfileRepository(path).load()), 1)
 
     def test_invalid_or_duplicate_identity_rejected_without_overwrite(self):
         p = capture('Desk', DemoBackend().outputs()).to_dict()
@@ -124,11 +209,12 @@ class TestRepository(unittest.TestCase):
                         ProfileRepository(path).save([])
                     self.assertEqual(path.read_text(), raw)
 
-    def test_nested_corruption_protects_both_schema_versions(self):
-        for version in (1, SCHEMA_VERSION):
+    def test_nested_corruption_protects_all_schema_versions(self):
+        for version in (1, 2, SCHEMA_VERSION):
             for field, value in [('brightness', '65%'), ('hdr', 'False'), ('max_bpc', True)]:
                 with self.subTest(version=version, field=field):
-                    record = capture('Desk', DemoBackend().outputs()).to_dict()
+                    profile = capture('Desk', DemoBackend().outputs())
+                    record = legacy_record(profile) if version < SCHEMA_VERSION else profile.to_dict()
                     if version == 1:
                         for key in ('id', 'icon', 'description'):
                             del record[key]
@@ -176,7 +262,7 @@ class TestRepository(unittest.TestCase):
             self.assertFalse(list(Path(d).glob('.screenflux-store-*')))
 
     def test_v1_optional_fields_default_without_losing_required_data(self):
-        record = capture('Desk', DemoBackend().outputs()).to_dict()
+        record = legacy_record(capture('Desk', DemoBackend().outputs()))
         for key in ('id', 'icon', 'description'):
             del record[key]
         first = record['settings'][0]

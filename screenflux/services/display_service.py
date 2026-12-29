@@ -4,16 +4,16 @@ from dataclasses import dataclass
 
 from ..backends.base import Backend
 from ..errors import DisplayError
-from ..models import Output, Profile
+from ..models import DisplaySnapshot, Output, Profile
 from ..models.display_state import connected_keys
-from .profile_service import capture
+from .profile_service import capture_snapshot
 
 
 @dataclass
 class DisplayChange:
     """Target profile and snapshot needed to roll back a display change."""
 
-    previous: Profile
+    previous: DisplaySnapshot
     target: Profile
 
 
@@ -29,8 +29,8 @@ class DisplayService:
             raise DisplayError('No connected displays.')
         return sorted(outputs, key=lambda o: (o.priority or 100, o.name))
 
-    def snapshot(self, name: str) -> Profile:
-        return capture(name, self.backend.outputs())
+    def snapshot(self, name: str = "Current") -> DisplaySnapshot:
+        return capture_snapshot(self.backend.outputs(), name=name)
 
     def apply(self, change: DisplayChange) -> None:
         self.backend.apply(change.target, expected_connected={s.key for s in change.previous.settings})

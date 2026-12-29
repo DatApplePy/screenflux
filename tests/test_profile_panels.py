@@ -18,7 +18,7 @@ from screenflux.models import OutputSettings
 from screenflux.models.profile_diff import ChangeKind
 from screenflux.repositories.profile_repository import ProfileRepository
 from screenflux.services.display_service import DisplayService
-from screenflux.services.profile_service import capture
+from screenflux.services.profile_service import capture, capture_snapshot
 
 
 def property_rows(panel):
@@ -47,9 +47,9 @@ class TestPropertiesPanel(unittest.TestCase):
         self.assertEqual(format_value('max_brightness_override', 0), 'Disabled')
         self.assertEqual(format_value('min_brightness_override', -1), 'Disabled')
 
-    def test_saved_snapshot_values_include_disabled_and_missing_outputs(self):
+    def test_live_snapshot_values_include_disabled_and_missing_outputs(self):
         backend = DemoBackend()
-        p = capture('Desk', backend.outputs())
+        p = capture_snapshot(backend.outputs())
         p.settings[2].capabilities = replace(p.settings[2].capabilities, unsupported=('sharpness',))
         panel = PropertiesPanel()
         self.addCleanup(panel.close)
@@ -70,6 +70,20 @@ class TestPropertiesPanel(unittest.TestCase):
         self.assertEqual(panel.output_selector.currentData(), 'demo-tv')
         self.assertIn('Live connection unknown', panel.connection.text())
 
+    def test_saved_profile_excludes_inactive_display_but_current_keeps_it(self):
+        backend = DemoBackend()
+        panel = PropertiesPanel()
+        self.addCleanup(panel.close)
+        panel.set_profile(capture('Desk', backend.outputs()), {'demo-main', 'demo-side', 'demo-tv'})
+        self.assertEqual(panel.output_selector.count(), 2)
+        self.assertEqual(panel.output_selector.itemText(0), 'DP-1')
+        self.assertEqual(panel.output_selector.findData('demo-tv'), -1)
+        panel.set_profile(capture_snapshot(backend.outputs()), {'demo-main', 'demo-side', 'demo-tv'})
+        self.assertEqual(panel.output_selector.count(), 3)
+        panel.output_selector.setCurrentIndex(2)
+        self.assertIn('Currently disabled', panel.connection.text())
+        self.assertEqual(property_rows(panel)['enabled'], 'Disabled')
+
 
 class TestProfilePanelsIntegration(unittest.TestCase):
     @classmethod
@@ -79,7 +93,8 @@ class TestProfilePanelsIntegration(unittest.TestCase):
     def setUp(self):
         self.backend = DemoBackend()
         self.saved = [capture(n, self.backend.outputs()) for n in ('Desk', 'TV')]
-        self.saved[1].settings[0].enabled = False
+        del self.saved[1].settings[0]
+        self.saved[1].settings[0].follow_preferred_mode = True
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = ProfileRepository(Path(self.tmp.name) / 'profiles.json')
@@ -116,9 +131,11 @@ class TestProfilePanelsIntegration(unittest.TestCase):
             self.backend.items[0].settings = replace(self.backend.items[0].settings, brightness=.3)
             w.select_number(3)
             self.assertEqual(reads.call_count, 2)
-            brightness = next(c for c in w.diff_panel.changes if c.property_name == 'brightness')
-            self.assertEqual(brightness.current_value, .3)
-            self.assertEqual(brightness.kind, ChangeKind.INFORMATIONAL)
+            disable = next(c for c in w.diff_panel.changes if c.property_name == 'enabled')
+            self.assertEqual(disable.output_name, 'DP-1')
+            self.assertEqual(disable.kind, ChangeKind.CHANGED)
+            self.assertFalse(any(c.property_name == 'brightness' and c.output_name == 'DP-1'
+                                 for c in w.diff_panel.changes))
             self.assertEqual(w.selected().id, self.saved[1].id)
             apply.assert_not_called()
             save.assert_not_called()

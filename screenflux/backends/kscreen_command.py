@@ -6,7 +6,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from ..errors import DisplayError
-from ..models import DisplayMode, Output, OutputSettings, Profile
+from ..models import DisplayMode, Output, OutputSettings, DisplayConfiguration
 from ..models.comparison import PERCENT, same_value, relevant_property, supports_property
 from ..models.display_constraints import BOOLEAN_PROPERTIES, PROPERTY_CHOICES, INTEGER_BOUNDS, ROTATIONS
 from ..models.mode_selection import has_compatible_mode_id, resolve_mode
@@ -67,7 +67,7 @@ def _encode(name: str, value, output: Output):
     return value
 
 
-def build_command(profile: Profile, current: list[Output]) -> list[str]:
+def build_command(profile: DisplayConfiguration, current: list[Output]) -> list[str]:
     connected = {o.key: o for o in current if o.connected}
     desired = {s.key: s for s in profile.settings}
     active = [s for s in profile.settings if s.enabled]
@@ -141,7 +141,7 @@ def build_command(profile: Profile, current: list[Output]) -> list[str]:
     return command
 
 
-def verify_profile(profile: Profile, actual: list[Output], expected_modes: dict[str, DisplayMode],
+def verify_profile(profile: DisplayConfiguration, actual: list[Output], expected_modes: dict[str, DisplayMode],
                    *, expected_connected: set[str] | None = None) -> None:
     by_key = {o.key: o for o in actual if o.connected}
     require_topology(actual, expected_connected)

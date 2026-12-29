@@ -107,7 +107,7 @@ class SwitchFixture(unittest.TestCase):
         self.repo = ProfileRepository(self.root / 'profiles.json')
         self.original = capture('General', self.backend.outputs())
         self.target = capture('Gaming', self.backend.outputs())
-        self.target.settings[1].enabled = False
+        del self.target.settings[1]
         self.repo.save([self.original, self.target])
         self.settings = SettingsRepository(self.root / 'settings.json')
 

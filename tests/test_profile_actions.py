@@ -114,7 +114,7 @@ class TestProfileActions(unittest.TestCase):
         self.assertEqual(updated.name, target.name)
         self.assertEqual(updated.icon, target.icon)
         self.assertEqual(updated.description, target.description)
-        self.assertFalse(updated.settings[1].enabled)
+        self.assertEqual([s.name for s in updated.settings], ['DP-1'])
         self.assertEqual(w.selected(), updated)
         self.assertFalse(w.current.settings[1].enabled)
         self.assertTrue(w.list.currentIndex().data(ProfileRole.ACTIVE))

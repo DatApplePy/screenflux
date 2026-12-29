@@ -1,5 +1,6 @@
 import os
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -17,7 +18,7 @@ from screenflux.gui.window import Window
 from screenflux.models.profile_diff import ChangeKind
 from screenflux.repositories.profile_repository import ProfileRepository
 from screenflux.services.display_service import DisplayService
-from screenflux.services.profile_service import capture, create_current_profile
+from screenflux.services.profile_service import capture, capture_snapshot
 
 
 class TestProfileListModel(unittest.TestCase):
@@ -27,7 +28,7 @@ class TestProfileListModel(unittest.TestCase):
 
     def setUp(self):
         backend = DemoBackend()
-        self.current = create_current_profile(backend.outputs())
+        self.current = capture_snapshot(backend.outputs())
         self.saved = [capture(name, backend.outputs()) for name in ('General', 'Gaming', 'TV')]
         self.model = ProfileListModel()
         self.model.set_profiles(self.current, self.saved, self.saved[0].id)
@@ -79,7 +80,7 @@ class TestProfileListView(unittest.TestCase):
 
     def setUp(self):
         backend = DemoBackend()
-        self.current = create_current_profile(backend.outputs())
+        self.current = capture_snapshot(backend.outputs())
         self.saved = [capture(name, backend.outputs()) for name in ('General', 'Gaming', 'TV')]
         self.view = ProfileListView()
         self.view.profile_model.set_profiles(self.current, self.saved, self.saved[0].id)
@@ -197,8 +198,9 @@ class TestProfileListIntegration(unittest.TestCase):
 
     def test_refresh_and_switch_keep_active_marker_without_disabled_tv(self):
         w = self.window
-        self.saved[1].settings[1].enabled = False
-        self.saved[2].settings[-1].enabled = True
+        del self.saved[1].settings[1]
+        # Build a TV-requiring profile without changing the live backend.
+        self.saved[2].settings = capture('TV', [replace(self.backend.items[-1], enabled=True, priority=1)]).settings
         self.repo.save(self.saved)
         w.manager.load()
         self.backend.items[-1].connected = False
@@ -213,9 +215,7 @@ class TestProfileListIntegration(unittest.TestCase):
         w.select_number(3)
         w.tabs.setCurrentWidget(w.diff_panel)
         self.assertEqual(w.selected().id, self.saved[1].id)
-        self.assertTrue(any(c.output_name == 'HDMI-A-1' and c.property_name == 'connection'
-                            for c in w.diff_panel.changes))
-        self.assertTrue(all(c.kind is ChangeKind.INFORMATIONAL for c in w.diff_panel.changes))
+        self.assertEqual(w.diff_panel.changes, [])
         self.assertEqual(self.repo.path.read_bytes(), raw)
 
     def test_omitted_active_output_is_applicable_and_diff_explains_disable(self):

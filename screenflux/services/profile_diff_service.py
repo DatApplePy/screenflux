@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import fields
 
 from ..errors import DisplayError
-from ..models import Output, OutputSettings, Profile
+from ..models import DisplaySnapshot, Output, OutputSettings, Profile
 from ..models.comparison import relevant_property, same_value, supports_property
 from ..models.display_state import DisplayAction, DisplayState, resolve_display_action
 from ..models.mode_selection import has_compatible_mode_id, resolve_mode
@@ -12,7 +12,7 @@ from ..models.profile_diff import ChangeKind, PropertyChange
 
 
 class ProfileDiffService:
-    def compare(self, current: Profile, target: Profile, outputs: list[Output]) -> list[PropertyChange]:
+    def compare(self, current: DisplaySnapshot, target: Profile, outputs: list[Output]) -> list[PropertyChange]:
         """Describe meaningful changes and limitations, not a complete apply validation.
 
         The live outputs supply the available modes and capability data from the
@@ -20,7 +20,7 @@ class ProfileDiffService:
         """
         changes: list[PropertyChange] = []
         before = {s.key: s for s in current.settings}
-        after = {s.key: s for s in target.settings}
+        after = {s.key: s for s in target.settings if s.enabled}
         live = {o.key: o for o in outputs if o.connected}
 
         def emit(key, name, prop, old, new, kind, reason=''):
@@ -29,9 +29,11 @@ class ProfileDiffService:
         def global_issue(prop, old, new, reason):
             emit('', 'Configuration', prop, old, new, ChangeKind.UNAVAILABLE, reason)
 
-        if len(after) != len(target.settings):
+        if len({s.key for s in target.settings}) != len(target.settings):
             global_issue('topology', None, 'Duplicate display identifiers', 'The saved profile has duplicate displays.')
-        if not any(s.enabled for s in target.settings):
+        if any(s.enabled is not True for s in target.settings):
+            global_issue('topology', None, 'Inactive display record', 'Saved profiles may only contain enabled displays.')
+        if not after:
             global_issue('active_displays', sum(s.enabled for s in current.settings), 0,
                          'At least one display must remain enabled.')
 
@@ -44,74 +46,59 @@ class ProfileDiffService:
             def add(prop, a, b, kind, reason=''):
                 emit(key, name, prop, a, b, kind, reason)
 
-            action = resolve_display_action(DisplayState.from_output(output), new.enabled if new else None)
+            action = resolve_display_action(DisplayState.from_output(output), True if new else None)
             if new is None:
                 if action == DisplayAction.DISABLE:
                     add('enabled', True, False, ChangeKind.CHANGED,
                         'The display is not in this profile and will be disabled.')
-                else:
-                    add('connection', 'Connected', 'Not in profile', ChangeKind.INFORMATIONAL,
-                        'This display is not in the profile and is already disabled; no action is required.')
+                # An omitted display already disabled is not a difference.
                 continue
             if old is None or output is None:
-                kind = ChangeKind.UNAVAILABLE if action == DisplayAction.ERROR else ChangeKind.INFORMATIONAL
-                add('connection', 'Not connected', 'Required' if new.enabled else 'Saved as disabled',
-                    kind, 'Required display is disconnected.' if new.enabled else
-                    'This saved disabled display is disconnected; no action is required.')
+                add('connection', 'Not connected', 'Required', ChangeKind.UNAVAILABLE,
+                    'Required display is disconnected.')
                 continue
             if old.name != new.name:
                 add('name', old.name, new.name, ChangeKind.INFORMATIONAL,
                     'The same display identifier is connected through a different connector name.')
-            if action in (DisplayAction.ENABLE, DisplayAction.DISABLE):
-                add('enabled', old.enabled, new.enabled, ChangeKind.CHANGED,
-                    'The display will be enabled.' if new.enabled else
-                    'The display will be disabled; its other stored settings are not forced.')
-
-            inactive_reason = 'Settings on a target disabled display are recorded but are not restored.'
-            default_kind = ChangeKind.CHANGED if new.enabled else ChangeKind.INFORMATIONAL
-            default_reason = '' if new.enabled else inactive_reason
+            if action == DisplayAction.ENABLE:
+                add('enabled', False, True, ChangeKind.CHANGED, 'The display will be enabled.')
 
             # Resolve the wanted mode against the actual live mode list. Ignore
             # regenerated runtime IDs, but distinguish duplicate selectable modes.
-            if new.enabled:
-                try:
-                    if new.mode is None:
-                        raise DisplayError('No saved mode.')
-                    resolved = resolve_mode(new.mode, output)
-                except DisplayError as exc:
-                    add('mode', old.mode, new.mode, ChangeKind.UNAVAILABLE, str(exc))
+            try:
+                if new.mode is None:
+                    raise DisplayError('No saved mode.')
+                resolved = resolve_mode(new.mode, output)
+            except DisplayError as exc:
+                add('mode', old.mode, new.mode, ChangeKind.UNAVAILABLE, str(exc))
+            else:
+                if old.mode is None:
+                    add('mode', None, new.mode, ChangeKind.UNAVAILABLE,
+                        'The current mode is not reported; its change cannot be compared.')
                 else:
-                    if old.mode is None:
-                        add('mode', None, new.mode, ChangeKind.UNAVAILABLE,
-                            'The current mode is not reported; its change cannot be compared.')
-                    else:
-                        same_spec = old.mode.same_spec(resolved)
-                        distinct_id = (same_spec and old.mode.id != resolved.id and
-                                       has_compatible_mode_id(output.modes, old.mode.id, resolved))
-                        if not same_spec or distinct_id:
-                            add('mode', old.mode, new.mode, ChangeKind.CHANGED,
-                                f'Distinct selectable mode (live IDs {old.mode.id} → {resolved.id}).'
-                                if distinct_id else '')
-                    if resolved.preferred != new.mode.preferred:
-                        add('mode_preferred', old.mode.preferred if old.mode else None,
-                            new.mode.preferred, ChangeKind.INFORMATIONAL,
-                            'The saved preferred flag is unavailable; KScreen resolves an equivalent mode.')
-            elif ((old.mode is None) != (new.mode is None) or
-                  (old.mode is not None and new.mode is not None and
-                   not old.mode.same_spec(new.mode))):
-                add('mode', old.mode, new.mode, default_kind, default_reason)
+                    same_spec = old.mode.same_spec(resolved)
+                    distinct_id = (same_spec and old.mode.id != resolved.id and
+                                   has_compatible_mode_id(output.modes, old.mode.id, resolved))
+                    if not same_spec or distinct_id:
+                        add('mode', old.mode, new.mode, ChangeKind.CHANGED,
+                            f'Distinct selectable mode (live IDs {old.mode.id} → {resolved.id}).'
+                            if distinct_id else '')
+                if resolved.preferred != new.mode.preferred:
+                    add('mode_preferred', old.mode.preferred if old.mode else None,
+                        new.mode.preferred, ChangeKind.INFORMATIONAL,
+                        'The saved preferred flag is unavailable; KScreen resolves an equivalent mode.')
 
             for prop in ('priority', 'position', 'scale', 'rotation', 'mirror_key'):
                 a, b = getattr(old, prop), getattr(new, prop)
-                kind, reason = default_kind, default_reason
-                if prop == 'mirror_key' and b and new.enabled:
+                kind, reason = ChangeKind.CHANGED, ''
+                if prop == 'mirror_key' and b:
                     source = after.get(b)
-                    if b == key or b not in live or source is None or not source.enabled or source.mirror_key:
+                    if b == key or b not in live or source is None or source.mirror_key:
                         add(prop, a, b, ChangeKind.UNAVAILABLE, 'The saved mirror source is unavailable or invalid.')
                         continue
                 if same_value(prop, a, b):
                     continue
-                if prop == 'priority' and new.enabled and b == 0:
+                if prop == 'priority' and b == 0:
                     kind, reason = ChangeKind.INFORMATIONAL, 'Priority 0 is not explicitly assigned by the backend.'
                 add(prop, a, b, kind, reason)
 
@@ -127,9 +114,7 @@ class ProfileDiffService:
                     continue
                 if same_value(prop, b, a):
                     continue
-                if not new.enabled:
-                    add(prop, a, b, ChangeKind.INFORMATIONAL, inactive_reason)
-                elif not relevant_property(prop, new.properties):
+                if not relevant_property(prop, new.properties):
                     reason = ('Automatic brightness controls this value.' if prop == 'brightness' else
                               'This setting is only applied when HDR is enabled in the target.')
                     add(prop, a, b, ChangeKind.INFORMATIONAL, reason)
@@ -144,7 +129,7 @@ class ProfileDiffService:
                     add(prop, a, b, ChangeKind.CHANGED)
 
             if old.custom_modes != new.custom_modes:
-                if new.enabled and new.custom_modes not in (None, 'None'):
+                if new.custom_modes not in (None, 'None'):
                     add('custom_modes', old.custom_modes, new.custom_modes, ChangeKind.UNAVAILABLE,
                         'Restore the saved custom modes in KDE Display Configuration first.')
                 else:

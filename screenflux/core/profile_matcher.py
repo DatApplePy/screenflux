@@ -2,22 +2,26 @@
 from dataclasses import fields
 
 from ..errors import DisplayError
-from ..models import Output, OutputSettings, Profile, ProfileType
+from ..models import DisplayConfiguration, DisplaySnapshot, Output, OutputSettings, Profile
 from ..models.comparison import relevant_property, same_value
 from ..models.display_state import DisplayAction, activation_plan
 from ..models.mode_selection import has_compatible_mode_id
 
 
-def matches_profile(profile: Profile, outputs: list[Output], *, require_exact_topology: bool = False) -> bool:
-    """Match the desired active set; omitted and absent inactive outputs are irrelevant.
+def matches_profile(profile: Profile, outputs: list[Output]) -> bool:
+    """Match the active display set; omitted inactive outputs are irrelevant."""
+    return isinstance(profile, Profile) and _matches_configuration(profile, outputs)
 
-    An in-progress switch can request exact topology to reject any hotplug
-    since the original snapshot, even if an unplugged display was disabled.
-    """
+
+def matches_snapshot(snapshot: DisplaySnapshot, outputs: list[Output]) -> bool:
+    """Reject hotplug even when the changed connection is inactive."""
+    return ({s.key for s in snapshot.settings} == {o.key for o in outputs if o.connected}
+            and _matches_configuration(snapshot, outputs))
+
+
+def _matches_configuration(profile: DisplayConfiguration, outputs: list[Output]) -> bool:
     connected = {o.key: o for o in outputs if o.connected}
     saved = {s.key: s for s in profile.settings}
-    if profile.kind == ProfileType.CURRENT or (require_exact_topology and set(saved) != set(connected)):
-        return False
     try:
         actions = activation_plan(profile, outputs)
     except DisplayError:

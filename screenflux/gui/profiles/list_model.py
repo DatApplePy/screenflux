@@ -4,7 +4,7 @@ from enum import IntEnum
 from html import escape
 
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, Qt
-from ...models import Profile, ProfileType
+from ...models import DisplayConfiguration, DisplaySnapshot, Profile, ProfileType
 from ..profile_icons import profile_icon
 
 
@@ -22,11 +22,11 @@ class ProfileListModel(QAbstractListModel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._profiles: list[Profile] = []
+        self._profiles: list[DisplayConfiguration] = []
         self._active_id: str | None = None
         self._editable = True
 
-    def set_profiles(self, current: Profile | None, profiles: list[Profile],
+    def set_profiles(self, current: DisplaySnapshot | None, profiles: list[Profile],
                      active_id: str | None, *, editable: bool = True) -> None:
         self.beginResetModel()
         self._profiles = ([current] if current is not None else []) + list(profiles)
@@ -37,7 +37,7 @@ class ProfileListModel(QAbstractListModel):
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._profiles)
 
-    def profile_at(self, index: QModelIndex) -> Profile | None:
+    def profile_at(self, index: QModelIndex) -> DisplayConfiguration | None:
         if index.isValid() and index.model() is self and 0 <= index.row() < len(self._profiles):
             return self._profiles[index.row()]
         return None

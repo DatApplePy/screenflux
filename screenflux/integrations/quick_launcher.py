@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from dataclasses import replace
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
@@ -20,6 +21,7 @@ from ..gui.quick_switcher import QuickSwitcher
 from ..repositories.profile_repository import ProfileRepository
 from ..repositories.settings_repository import SettingsRepository, settings_path_for
 from ..services.display_service import DisplayService
+from ..services.profile_service import capture
 from .instance_lock import instance_lock, runtime_directory
 
 logger = logging.getLogger(__name__)
@@ -35,18 +37,13 @@ def _forward(name: str) -> bool:
 
 
 def _demo_profiles(manager: ProfileManager) -> None:
-    general = manager.display.snapshot('General')
-    gaming = manager.display.snapshot('Gaming')
-    gaming.settings[1].enabled = False
-    tv = manager.display.snapshot('TV')
-    for s in tv.settings:
-        s.enabled = s.name == 'HDMI-A-1'
-        if s.enabled:
-            s.priority, s.position = 1, (0, 0)
-    all_displays = manager.display.snapshot('All displays')
-    for index, s in enumerate(all_displays.settings, 1):
-        s.enabled = True
-        s.priority = index
+    outputs = manager.display.connected_outputs()
+    general = capture('General', outputs)
+    gaming = capture('Gaming', [o for o in outputs if o.name == 'DP-1'])
+    tv = capture('TV', [replace(o, enabled=True, priority=1, position=(0, 0))
+                        for o in outputs if o.name == 'HDMI-A-1'])
+    all_displays = capture('All displays', [replace(o, enabled=True, priority=index)
+                                            for index, o in enumerate(outputs, 1)])
     general.icon = 'computer'
     gaming.icon = 'input-gaming'
     tv.icon = 'video-television'

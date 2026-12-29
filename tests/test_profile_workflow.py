@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -108,9 +109,8 @@ class TestProfileWorkflow(unittest.TestCase):
     def test_mirror_command_preview_and_restore(self):
         backend = self.backend
         extend = capture('Extended', backend.outputs())
-        mirror = capture('Mirror', backend.outputs())
+        mirror = capture('Mirror', [replace(o, enabled=True) for o in backend.outputs()])
         for s in mirror.settings:
-            s.enabled = True
             s.position = (0, 0)
             s.priority = {'demo-main': 1, 'demo-side': 2, 'demo-tv': 3}[s.key]
             if s.key != 'demo-main':
