@@ -1,8 +1,8 @@
 # ScreenFlux Roadmap — v1.0.0
 
 **Baseline:** v0.4.0\
-**Status:** Active development plan\
-**Last updated:** 2026-12-27
+**Status:** Python v0.6.0 closed; future milestones paused pending C++ migration\
+**Last updated:** 2026-12-30
 
 ## Vision
 
@@ -20,11 +20,11 @@ more than the number of features.
 | Version | Theme | Status |
 | --- | --- | --- |
 | v0.4.0 | Quick Switcher and shared Core | Committed to main |
-| v0.5.0 | Profile Management | Release candidate — live acceptance pending |
-| v0.6.0 | Desktop Experience | Planned |
-| v0.7.0 | Hardware Awareness | Planned |
-| v0.8.0 | D-Bus & Automation | Conditional / experimental |
-| v0.9.0 | Release Preparation | Planned |
+| v0.5.0 | Profile Management | Released |
+| v0.6.0 | Desktop Experience | Released; final Python baseline for C++ migration |
+| v0.7.0 | Hardware Awareness | Paused pending native migration |
+| v0.8.0 | D-Bus & Automation | Paused; conditional / experimental |
+| v0.9.0 | Release Preparation | Paused pending native migration |
 | v1.0.0 | Stable Release | Target |
 
 Versions are planning milestones, not deadlines or promises. Features may
@@ -34,6 +34,21 @@ point. In particular, a failed D-Bus experiment must not delay v1.0.0.
 Each milestone is complete when its required tasks and acceptance criteria
 are met. Optional items may be deferred with a documented decision; a
 completed milestone does not require every optional feature.
+
+## Native migration decision (2026-12-30)
+
+The owner approved closing Python development at v0.6.0 with its completed
+desktop-experience phases, excluding configurable popup placement. The
+tested Python release remains the reference implementation and fallback.
+The isolated Qt placement probe, KWin script experiment and LayerShellQt
+feasibility notes are preserved on `experiment/wayland-placement`
+(commit `e911270`), not included in the release's runtime.
+
+A separate `cpp` branch starts at the v0.6.0 release. C++ is an
+experimental replacement, not yet the primary implementation. Preserve
+feature parity, profile/exchange formats, safety guarantees and keyboard
+workflow before promoting it to the main development direction. The
+remaining roadmap versions are provisional until that decision.
 
 ## v0.4.0 — Quick Switcher and shared Core
 
@@ -186,7 +201,8 @@ keyboard workflow and on-demand process lifecycle.
   validate light/dark palettes, large fonts and fractional/HiDPI scale factors
   with offscreen GUI tests.
 - [ ] Verify actual Breeze light/dark themes, mixed per-output Wayland scaling
-  and keyboard accessibility manually.
+  and keyboard accessibility manually (remaining hardware matrix deferred;
+  owner approved release scope without claiming full coverage).
 - [x] Add a separate versioned user settings store (`settings.json`), with
   validated defaults, atomic writes and protection against invalid existing files.
 - [x] Add a settings UI (modal editor, Save/Cancel/Restore Defaults, and error handling).
@@ -201,9 +217,14 @@ keyboard workflow and on-demand process lifecycle.
   snapshots; migrate local schema 1/2 to 3 with an original-file backup and
   support importing exchange version 1 into version 2.
 - [x] Verify profile migration, matching, switching and rollback on real hardware.
-- [ ] Investigate configurable popup placement (primary, active or cursor
-  display) as the final implementation research task, with a reliable fallback
-  if Wayland cannot honor placement. Expose only verified placement options.
+### Deferred from v0.6.0 (owner decision)
+
+- Configurable popup placement (primary, active or cursor display): preserve
+  compositor-controlled placement. Native Qt requests failed real-session
+  tests; one-shot KWin movement succeeded; LayerShellQt attached-property
+  configuration succeeded offscreen. The next actual placement experiment
+  belongs to native migration. Research remains on
+  `experiment/wayland-placement`.
 
 ### Optional
 
@@ -222,8 +243,9 @@ keyboard workflow and on-demand process lifecycle.
 5. KDE theme, HiDPI and fractional scaling.
 6. Logging and error handling.
    - Inserted refactor: active-only profiles and full transient snapshots.
-7. Wayland placement proof of concept.
-8. Integration tests, review and release.
+7. Wayland placement research (archived; excluded from release).
+8. Integration tests, review and release. See
+   [Release Review 0.6.0](Release%20Review%200.6.0.md).
 
 Future automation may extend the confirmation preference to On / Manual Only /
 Off. Until automation exists, use a boolean and avoid speculative automation

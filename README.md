@@ -1,4 +1,4 @@
-# ScreenFlux 0.5.0
+# ScreenFlux 0.6.0
 
 A KDE Plasma Wayland display profile manager and switcher. KDE Display Configuration remains the editor; ScreenFlux saves and reapplies snapshots with `kscreen-doctor`. No root access, no changes to KDE files.
 
@@ -356,13 +356,17 @@ QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.25 python3 -m unittest discover -s t
 
 Offscreen tests do not replace manual checks in a real KDE Wayland session:
 check Breeze Light/Dark, fractional and mixed-output scaling, keyboard focus,
-the icon picker, preview and confirmation dialog. Popup placement is a separate
-Wayland research task.
+the icon picker, preview and confirmation dialog. In v0.6.0 the Quick Switcher
+retains compositor-controlled placement. Configurable placement research is
+deferred to the native C++ migration; the experiments are archived on the
+`experiment/wayland-placement` branch.
 
 ## Limitations
 
-For the 0.5.0 release candidate verification, see [Release review and manual
-checks](docs/Release%20Review%200.5.0.md).
+For the v0.6.0 release verification and migration notes, see
+[Release Review 0.6.0](docs/Release%20Review%200.6.0.md). The Python line is
+paused at this release while the separate `cpp` branch explores a native
+implementation.
 
 The Breeze `computer-laptop` icon may produce two Qt SVG warnings on first
 rendering in certain sizes or states. This is a known theme-rendering issue;
